@@ -80,6 +80,7 @@ private:
 
     ChannelState ch[kMaxCh];
     Biquad sideMonoLp;
+    float corrL2 = 0.0f, corrR2 = 0.0f, corrLR = 0.0f;
     Envelope corrEnvL, corrEnvR, corrEnvLR;
     float corrSmooth = 1.0f;
     float widthSmooth = 1.0f;
@@ -116,6 +117,9 @@ private:
     double peakAbs = 0.0;
     double bandMin[kBands] { 1.0, 1.0, 1.0, 1.0 };
     double bandSum[kBands] { 0.0, 0.0, 0.0, 0.0 };
+    float analyzeEnv[kBands] {};
+    float analyzeSlow = 0.0f;
+    float analyzeFast = 0.0f;
     double tailSum = 0.0;
     double bodySum = 0.0;
     double corrAcc = 0.0;

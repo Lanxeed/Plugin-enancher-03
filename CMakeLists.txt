@@ -94,6 +94,30 @@ target_link_libraries(DistraxTests
         juce::juce_recommended_config_flags
 )
 
+add_executable(DistraxAudioHarness
+    Tests/AudioHarness.cpp
+    ${DISTRAX_SOURCES}
+)
+
+target_include_directories(DistraxAudioHarness PRIVATE Source)
+
+target_compile_definitions(DistraxAudioHarness
+    PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_REPORT_APP_USAGE=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+)
+
+target_link_libraries(DistraxAudioHarness
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+)
+
 add_executable(DistraxSnapshot
     Tools/UiSnapshot.cpp
     ${DISTRAX_SOURCES}
@@ -121,4 +145,5 @@ if(MSVC)
     target_compile_options(Distrax03 PRIVATE /W3)
     target_compile_options(DistraxTests PRIVATE /W3)
     target_compile_options(DistraxSnapshot PRIVATE /W3)
+    target_compile_options(DistraxAudioHarness PRIVATE /W3)
 endif()

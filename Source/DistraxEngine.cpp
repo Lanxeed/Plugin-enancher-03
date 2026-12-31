@@ -65,6 +65,7 @@ void DistraxEngine::reset()
     corrEnvR.reset();
     corrEnvLR.reset();
     corrSmooth = 1.0f;
+    corrL2 = corrR2 = corrLR = 0.0f;
     widthSmooth = 1.0f;
     vuZL = vuZR = 0.0f;
     grSmooth = 0.0f;
@@ -212,20 +213,20 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
             const float env = s.bandEnv[b].process(bands[b], atkFast, relFast);
             float& floor = s.noiseFloor[b];
             if (env < floor)
-                floor += 0.08f * (env - floor);
+                floor += 0.04f * (env - floor);
             else
-                floor += 0.00035f * (env - floor);
+                floor += 0.00008f * (env - floor);
             floor = std::max(floor, 1.0e-6f);
 
-            const float learned = floorLin * (0.65f + 0.12f * static_cast<float>(b));
-            const float thresh = std::max(floor * (1.15f + 2.4f * amount), learned * (0.7f + amount));
+            const float learned = floorLin * (0.55f + 0.10f * static_cast<float>(b));
+            const float thresh = std::max(floor * (1.35f + 1.6f * amount), learned * (0.85f + 0.55f * amount));
             float targetG = 1.0f;
             if (env < thresh)
             {
-                const float ratio = 1.0f + 5.5f * amount;
+                const float ratio = 1.0f + 2.8f * amount;
                 const float r = std::max(env / std::max(thresh, 1.0e-8f), 1.0e-6f);
                 targetG = std::pow(r, ratio - 1.0f);
-                targetG = clamp(targetG, 1.0f - 0.92f * amount, 1.0f);
+                targetG = clamp(targetG, 1.0f - 0.72f * amount, 1.0f);
             }
 
             s.deNoiseGain[b] += gainSmooth * (targetG - s.deNoiseGain[b]);
@@ -252,12 +253,13 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
             const float fast = s.fastEnv[b].process(denoised[b], atkFast, relFast);
             const float slow = s.slowEnv[b].process(denoised[b], atkSlow, relSlow);
             float targetG = 1.0f;
-            if (slow > fast * 1.08f && slow > 1.0e-5f)
+            const bool rising = fast > slow * 1.02f;
+            if (! rising && slow > fast * 1.04f && slow > 1.0e-5f)
             {
                 const float sustain = clamp((slow - fast) / slow, 0.0f, 1.0f);
-                const float bandBias = (b == 0 ? 0.75f : (b == 3 ? 1.10f : 1.0f));
-                targetG = 1.0f - amount * sustain * bandBias;
-                targetG = clamp(targetG, 1.0f - 0.88f * amount, 1.0f);
+                const float bandBias = (b == 0 ? 0.70f : (b == 3 ? 1.15f : 1.0f));
+                targetG = 1.0f - amount * (0.35f + 0.65f * sustain) * bandBias;
+                targetG = clamp(targetG, 1.0f - 0.82f * amount, 1.0f);
             }
             s.deReverbGain[b] += gainSmooth * (targetG - s.deReverbGain[b]);
             const float wet = denoised[b] * s.deReverbGain[b];
@@ -311,8 +313,8 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
             const float thr = 0.02f + 0.18f * (1.0f - p.deEssThreshold);
             if (sibEnv > thr)
             {
-                const float red = clamp((sibEnv - thr) / (sibEnv + 1.0e-5f), 0.0f, 0.75f);
-                y -= sib * red;
+                const float red = clamp((sibEnv - thr) / (sibEnv + 1.0e-5f), 0.0f, 0.92f);
+                y -= sib * red * (0.55f + 0.45f * p.deEssThreshold);
             }
         }
 
@@ -373,11 +375,11 @@ void DistraxEngine::applyStereo(float& l, float& r, float dryL, float dryR) noex
 
     const float absL = std::abs(l);
     const float absR = std::abs(r);
-    const float eL = corrEnvL.process(l, corrAtk, corrRel);
-    const float eR = corrEnvR.process(r, corrAtk, corrRel);
-    corrEnvLR.y += corrAtk * ((l * r) - corrEnvLR.y);
-    const float denom = std::sqrt(std::max(eL * eR, 1.0e-12f));
-    const float instCorr = denom > 1.0e-6f ? clamp(corrEnvLR.y / denom, -1.0f, 1.0f) : 1.0f;
+    corrL2 += corrMix * (l * l - corrL2);
+    corrR2 += corrMix * (r * r - corrR2);
+    corrLR += corrMix * (l * r - corrLR);
+    const float denom = std::sqrt(std::max(corrL2 * corrR2, 1.0e-16f));
+    const float instCorr = denom > 1.0e-8f ? clamp(corrLR / denom, -1.0f, 1.0f) : 1.0f;
     corrSmooth += corrMix * (instCorr - corrSmooth);
 
     const float diff = std::abs(absL - absR);
@@ -414,16 +416,28 @@ void DistraxEngine::applyStereo(float& l, float& r, float dryL, float dryR) noex
     widthSmooth += widthCoeff * (width - widthSmooth);
     side *= widthSmooth;
 
-    if (corrSmooth < 0.15f)
+    if (corrSmooth < 0.20f)
     {
-        const float danger = clamp((0.15f - corrSmooth) / 1.15f, 0.0f, 1.0f) * p.phaseFix;
-        side *= (1.0f - 0.72f * danger);
+        const float danger = clamp((0.20f - corrSmooth) / 1.20f, 0.0f, 1.0f) * p.phaseFix;
+        side *= (1.0f - 0.88f * danger);
         const float sideLow = sideMonoLp.process(side);
         side -= sideLow * danger;
+        if (corrSmooth < -0.15f && std::abs(mid) < std::abs(side) * 1.4f)
+        {
+            const float fold = clamp((-corrSmooth - 0.15f) / 0.85f, 0.0f, 1.0f) * p.phaseFix;
+            side *= (1.0f - 0.75f * fold);
+        }
     }
 
-    const float wetL = mid + side;
-    const float wetR = mid - side;
+    float wetL = mid + side;
+    float wetR = mid - side;
+    if (corrSmooth < -0.35f)
+    {
+        const float fold = clamp((-corrSmooth - 0.35f) / 0.65f, 0.0f, 1.0f) * p.phaseFix;
+        const float monoSafe = (std::abs(dryL) >= std::abs(dryR)) ? dryL : dryR;
+        wetL += fold * (monoSafe - wetL);
+        wetR += fold * (monoSafe - wetR);
+    }
     l = dryL + p.stereoMix * (wetL - dryL);
     r = dryR + p.stereoMix * (wetR - dryR);
 
@@ -456,7 +470,10 @@ void DistraxEngine::beginAnalyzeOnAudioThread()
     {
         bandMin[b] = 1.0;
         bandSum[b] = 0.0;
+        analyzeEnv[b] = 0.0f;
     }
+    analyzeSlow = 0.0f;
+    analyzeFast = 0.0f;
     analyzeProbe.lp1.reset(); analyzeProbe.hp1.reset();
     analyzeProbe.lp2.reset(); analyzeProbe.hp2.reset();
     analyzeProbe.lp3.reset(); analyzeProbe.hp3.reset();
@@ -472,18 +489,22 @@ void DistraxEngine::accumulateAnalyze(float l, float r, const float bands[kBands
     sumSq += static_cast<double>(m * m);
     peakAbs = std::max(peakAbs, static_cast<double>(a));
 
+    const float envC = timeToCoeff(0.020f, sr);
     for (int b = 0; b < kBands; ++b)
     {
-        const double e = static_cast<double>(std::abs(bands[b]));
-        bandSum[b] += e;
-        if (e < bandMin[b] && e > 1.0e-8)
-            bandMin[b] = e;
+        const float e = std::abs(bands[b]);
+        analyzeEnv[b] += envC * (e - analyzeEnv[b]);
+        bandSum[b] += static_cast<double>(analyzeEnv[b]);
+        if (analyzeCount > static_cast<int>(0.05 * sr) && analyzeEnv[b] < bandMin[b] && analyzeEnv[b] > 1.0e-7f)
+            bandMin[b] = analyzeEnv[b];
     }
 
-    if (a < prevAbs * 0.98f)
-        tailSum += static_cast<double>(a);
+    analyzeFast += timeToCoeff(0.008f, sr) * (a - analyzeFast);
+    analyzeSlow += timeToCoeff(0.120f, sr) * (a - analyzeSlow);
+    if (analyzeSlow > analyzeFast * 1.08f && analyzeSlow > 1.0e-5f)
+        tailSum += static_cast<double>(analyzeSlow - analyzeFast);
     else
-        bodySum += static_cast<double>(a);
+        bodySum += static_cast<double>(analyzeFast);
     prevAbs = a;
 
     const float prod = l * r;
@@ -517,13 +538,13 @@ void DistraxEngine::finishAnalyze()
     float floorAvg = 0.0f;
     for (int b = 0; b < kBands; ++b)
     {
-        const float fl = static_cast<float>(bandMin[b] > 0.9 ? 1.0e-4 : bandMin[b]);
-        r.bandFloorDb[b] = clamp(gainToDb(fl), -90.0f, -24.0f);
+        const float fl = static_cast<float>(bandMin[b] > 0.9 ? 1.0e-3 : bandMin[b]);
+        r.bandFloorDb[b] = clamp(gainToDb(fl), -72.0f, -28.0f);
         floorAvg += r.bandFloorDb[b];
     }
     floorAvg *= 0.25f;
     r.deNoiseFloorDb = floorAvg;
-    r.deNoiseAmount = clamp(0.18f + (-floorAvg - 36.0f) / 80.0f, 0.12f, 0.78f);
+    r.deNoiseAmount = clamp(0.16f + (-floorAvg - 34.0f) / 90.0f, 0.12f, 0.62f);
     r.deReverbAmount = clamp(0.12f + tail * 0.95f, 0.10f, 0.80f);
     r.transientAmount = clamp(0.55f - (crest - 3.0f) * 0.06f, 0.16f, 0.72f);
     const float highShare = static_cast<float>(bandSum[3] / std::max(bandSum[0] + bandSum[1] + bandSum[2] + bandSum[3], 1.0e-9));
