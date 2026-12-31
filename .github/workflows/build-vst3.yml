@@ -26,6 +26,11 @@ jobs:
           & $test.FullName
           if ($LASTEXITCODE -ne 0) { throw "DSP unit tests failed with exit code $LASTEXITCODE" }
 
+          $audio = Get-ChildItem -Path "build" -Recurse -Filter "DistraxAudioHarness.exe" | Select-Object -First 1
+          if (-not $audio) { throw "DistraxAudioHarness.exe was not produced" }
+          & $audio.FullName "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE -ne 0) { throw "Real-audio harness failed with exit code $LASTEXITCODE" }
+
       - name: Locate VST3 bundle
         shell: pwsh
         run: |
