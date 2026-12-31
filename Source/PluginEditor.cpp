@@ -10,13 +10,48 @@ void setupLabel(juce::Label& l, const juce::String& text)
     l.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
 }
 
-void placeKnob(juce::Rectangle<int> slot, juce::Slider& knob, juce::Label& label)
+void drawHexScrew(juce::Graphics& g, float cx, float cy, float r)
 {
-    auto area = slot.reduced(4, 2);
-    const int labelH = 16;
-    const int knobH = juce::jmin(area.getHeight() - labelH, juce::jmax(96, area.getWidth() + 20));
-    knob.setBounds(area.removeFromTop(knobH));
-    label.setBounds(area.removeFromTop(labelH));
+    juce::Path hex;
+    for (int i = 0; i < 6; ++i)
+    {
+        const float a = juce::MathConstants<float>::pi / 6.0f + static_cast<float>(i) * juce::MathConstants<float>::pi / 3.0f;
+        const float x = cx + std::cos(a) * r;
+        const float y = cy + std::sin(a) * r;
+        if (i == 0)
+            hex.startNewSubPath(x, y);
+        else
+            hex.lineTo(x, y);
+    }
+    hex.closeSubPath();
+    g.setColour(juce::Colour(0xff8d939c));
+    g.fillPath(hex);
+    g.setColour(juce::Colour(0xff2a2e34));
+    g.strokePath(hex, juce::PathStrokeType(1.0f));
+    g.setColour(juce::Colour(0xff1a1d22));
+    g.drawLine(cx - r * 0.45f, cy, cx + r * 0.45f, cy, 1.1f);
+}
+
+void drawRackEar(juce::Graphics& g, juce::Rectangle<float> ear, bool left)
+{
+    juce::ColourGradient metal(juce::Colour(0xff3a4048), ear.getX(), ear.getY(),
+                               juce::Colour(0xff171a1f), ear.getRight(), ear.getBottom(), false);
+    g.setGradientFill(metal);
+    g.fillRect(ear);
+
+    g.setColour(juce::Colour(0x18ffffff));
+    for (float y = ear.getY(); y < ear.getBottom(); y += 2.0f)
+        g.drawHorizontalLine(juce::roundToInt(y), ear.getX(), ear.getRight());
+
+    auto slot = ear.reduced(7.0f, 18.0f);
+    g.setColour(juce::Colour(0xff0a0c0f));
+    g.fillRoundedRectangle(slot, 4.0f);
+    g.setColour(juce::Colour(0xff4a515c));
+    g.drawRoundedRectangle(slot, 4.0f, 1.0f);
+
+    const float screwX = left ? ear.getCentreX() : ear.getCentreX();
+    drawHexScrew(g, screwX, ear.getY() + 16.0f, 5.5f);
+    drawHexScrew(g, screwX, ear.getBottom() - 16.0f, 5.5f);
 }
 }
 
@@ -26,15 +61,16 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
     setLookAndFeel(&lnf);
     setOpaque(true);
 
-    constrainer.setSizeLimits(980, 560, 1760, 1180);
+    constrainer.setSizeLimits(1000, 420, 1600, 920);
     setConstrainer(&constrainer);
     setResizable(true, true);
-    setSize(1180, 640);
+    setSize(1160, 440);
 
     auto addProfile = [this](int index)
     {
         const auto& spec = distrax::profileSpec(index);
         auto* b = profileButtons.add(new juce::TextButton(spec.name));
+        b->setComponentID("profile");
         b->setClickingTogglesState(true);
         b->setRadioGroupId(1001);
         b->setTooltip(juce::String(spec.name) + " / " + spec.italian);
@@ -49,26 +85,32 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
     for (int i = 0; i < 8; ++i)
         addProfile(i);
 
-    auto setupBtn = [this](juce::TextButton& b)
+    auto setupBtn = [this](juce::TextButton& b, const juce::String& id)
     {
+        b.setComponentID(id);
         b.setClickingTogglesState(false);
         addAndMakeVisible(b);
     };
-    setupBtn(saveBtn);
-    setupBtn(loadBtn);
-    setupBtn(deleteBtn);
-    setupBtn(analyzeBtn);
+    setupBtn(saveBtn, "plain");
+    setupBtn(loadBtn, "plain");
+    setupBtn(deleteBtn, "plain");
+    analyzeBtn.setComponentID("analyze");
+    analyzeBtn.setClickingTogglesState(false);
+    addAndMakeVisible(analyzeBtn);
+    advancedBtn.setComponentID("plain");
     advancedBtn.setClickingTogglesState(true);
     addAndMakeVisible(advancedBtn);
 
+    pureBtn.setComponentID("pure");
+    heatBtn.setComponentID("heat");
+    deEssBtn.setComponentID("deess");
     pureBtn.setClickingTogglesState(true);
     heatBtn.setClickingTogglesState(true);
+    deEssBtn.setClickingTogglesState(true);
     pureBtn.setRadioGroupId(1002);
     heatBtn.setRadioGroupId(1002);
     addAndMakeVisible(pureBtn);
     addAndMakeVisible(heatBtn);
-
-    deEssBtn.setClickingTogglesState(true);
     addAndMakeVisible(deEssBtn);
 
     addAndMakeVisible(presetBox);
@@ -169,21 +211,10 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
     setupLabel(channelLbl, "CHANNEL");
     addAndMakeVisible(channelLbl);
 
-    setupLabel(advTitle, "ADVANCED  ·  PER-STAGE MIX, DRIVE, FILTERS, PHASE");
-    addAndMakeVisible(advTitle);
-
     addAndMakeVisible(meters);
 
-    analyzeBtn.onClick = [this]
-    {
-        processor.startAnalyze();
-    };
-
-    advancedBtn.onClick = [this]
-    {
-        setAdvancedVisible(advancedBtn.getToggleState());
-    };
-
+    analyzeBtn.onClick = [this] { processor.startAnalyze(); };
+    advancedBtn.onClick = [this] { setAdvancedVisible(advancedBtn.getToggleState()); };
     pureBtn.onClick = [this]
     {
         if (auto* param = processor.getAPVTS().getParameter("soundMode"))
@@ -199,7 +230,6 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
         if (auto* param = processor.getAPVTS().getParameter("deEssOn"))
             param->setValueNotifyingHost(deEssBtn.getToggleState() ? 1.0f : 0.0f);
     };
-
     saveBtn.onClick = [this]
     {
         auto name = processor.getPresetManager().getCurrentPresetName();
@@ -208,10 +238,7 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
         processor.getPresetManager().saveUserPreset(name);
         refreshPresetBox();
     };
-    loadBtn.onClick = [this]
-    {
-        processor.getPresetManager().loadPreset(presetBox.getText());
-    };
+    loadBtn.onClick = [this] { processor.getPresetManager().loadPreset(presetBox.getText()); };
     deleteBtn.onClick = [this]
     {
         processor.getPresetManager().deleteUserPreset(presetBox.getText());
@@ -237,7 +264,7 @@ DistraxEditor::~DistraxEditor()
 void DistraxEditor::styleKnob(juce::Slider& s, bool big)
 {
     s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, big ? 64 : 56, 16);
+    s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, big ? 62 : 54, 14);
     s.setRotaryParameters(juce::MathConstants<float>::pi * 1.2f,
                           juce::MathConstants<float>::pi * 2.8f, true);
     s.setPopupDisplayEnabled(true, true, this);
@@ -283,12 +310,12 @@ void DistraxEditor::setAdvancedVisible(bool shouldBeVisible)
         &deNoiseMixLbl, &deReverbMixLbl, &transientMixLbl, &enhanceMixLbl, &stereoMixLbl,
         &driveLbl, &hpfLbl, &deEssLbl, &dnReleaseLbl, &drReleaseLbl,
         &lowEndLbl, &monoMakerLbl, &phaseFixLbl, &dnFloorLbl,
-        &channelModeBox, &channelLbl, &advTitle
+        &channelModeBox, &channelLbl
     };
     for (auto* c : adv)
         c->setVisible(advanced);
 
-    const int targetH = advanced ? 860 : 640;
+    const int targetH = advanced ? 650 : 440;
     if (getHeight() != targetH)
         setSize(getWidth(), targetH);
     else
@@ -297,162 +324,228 @@ void DistraxEditor::setAdvancedVisible(bool shouldBeVisible)
 
 void DistraxEditor::paint(juce::Graphics& g)
 {
+    g.fillAll(juce::Colour(0xff090b0e));
+
     auto bounds = getLocalBounds().toFloat();
-    g.fillAll(juce::Colour(0xff0b0b0b));
+    drawRackEar(g, bounds.removeFromLeft(28.0f), true);
+    drawRackEar(g, bounds.removeFromRight(28.0f), false);
 
-    auto ears = bounds;
-    g.setColour(juce::Colour(0xff2a2a2a));
-    g.fillRect(ears.removeFromLeft(18.0f));
-    g.fillRect(bounds.removeFromRight(18.0f));
+    juce::ColourGradient face(juce::Colour(0xff23272e), bounds.getX(), bounds.getY(),
+                              juce::Colour(0xff14171c), bounds.getX(), bounds.getBottom(), false);
+    g.setGradientFill(face);
+    g.fillRect(bounds);
 
-    auto screw = [&g](float x, float y)
+    g.setColour(juce::Colour(0x12ffffff));
+    for (int y = 0; y < getHeight(); y += 2)
+        g.drawHorizontalLine(y, 28.0f, static_cast<float>(getWidth() - 28));
+
+    g.setColour(juce::Colour(0xff050608));
+    g.drawRect(bounds, 1.0f);
+    g.setColour(juce::Colour(0x33ffffff));
+    g.drawLine(bounds.getX(), bounds.getY(), bounds.getRight(), bounds.getY(), 1.0f);
+
+    DistraxLookAndFeel::drawRecessedPanel(g, headerPanel.toFloat(), {});
+    DistraxLookAndFeel::drawRecessedPanel(g, sourcePanel.toFloat(), "SOURCE");
+    DistraxLookAndFeel::drawRecessedPanel(g, modePanel.toFloat(), "MODE");
+    DistraxLookAndFeel::drawRecessedPanel(g, inputPanel.toFloat(), "INPUT");
+    DistraxLookAndFeel::drawRecessedPanel(g, restorePanel.toFloat(), "RESTORE");
+    DistraxLookAndFeel::drawRecessedPanel(g, sculptPanel.toFloat(), "SCULPT");
+    DistraxLookAndFeel::drawRecessedPanel(g, outputPanel.toFloat(), "OUTPUT");
+    DistraxLookAndFeel::drawRecessedPanel(g, meterPanel.toFloat(), "METER");
+
+    if (advanced)
     {
-        g.setColour(juce::Colour(0xff8a8a8a));
-        g.fillEllipse(x, y, 8.0f, 8.0f);
-        g.setColour(juce::Colour(0xff2a2a2a));
-        g.drawLine(x + 1.5f, y + 4.0f, x + 6.5f, y + 4.0f, 1.0f);
-    };
-    screw(5.0f, 10.0f);
-    screw(5.0f, static_cast<float>(getHeight()) - 18.0f);
-    screw(static_cast<float>(getWidth()) - 13.0f, 10.0f);
-    screw(static_cast<float>(getWidth()) - 13.0f, static_cast<float>(getHeight()) - 18.0f);
-
-    auto panel = getLocalBounds().reduced(22, 10).toFloat();
-    juce::ColourGradient chassis(juce::Colour(0xff242424), panel.getX(), panel.getY(),
-                                 juce::Colour(0xff141414), panel.getX(), panel.getBottom(), false);
-    g.setGradientFill(chassis);
-    g.fillRoundedRectangle(panel, 6.0f);
-
-    g.setColour(juce::Colour(0x14ffffff));
-    for (int y = 14; y < getHeight(); y += 3)
-        g.drawHorizontalLine(y, 24.0f, static_cast<float>(getWidth() - 24));
-
-    g.setColour(DistraxLookAndFeel::silk());
-    g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
-    g.drawText("DISTRAX 03", 36, 14, 220, 28, juce::Justification::centredLeft);
-    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::plain)));
-    g.setColour(DistraxLookAndFeel::amber());
-    g.drawText("LORENZO INNOCENTE", 36, 40, 220, 16, juce::Justification::centredLeft);
-
-    const bool analyzing = processor.getEngine().isAnalyzing();
-    auto led = juce::Rectangle<float>(250.0f, 22.0f, 12.0f, 12.0f);
-    g.setColour(analyzing ? DistraxLookAndFeel::amber() : DistraxLookAndFeel::ledOff());
-    g.fillEllipse(led);
-    if (analyzing)
-    {
-        g.setColour(DistraxLookAndFeel::amber().withAlpha(0.35f));
-        g.fillEllipse(led.expanded(4.0f));
-        g.setColour(DistraxLookAndFeel::silk());
-        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        const int pct = juce::roundToInt(processor.getEngine().getAnalyzeProgress() * 100.0f);
-        g.drawText("LEARN " + juce::String(pct) + "%", 268, 18, 90, 18, juce::Justification::centredLeft);
+        DistraxLookAndFeel::drawRecessedPanel(g, advMixPanel.toFloat(), "STAGE MIX AND DRIVE");
+        DistraxLookAndFeel::drawRecessedPanel(g, advCleanPanel.toFloat(), "CLEANUP AND DYNAMICS");
+        DistraxLookAndFeel::drawRecessedPanel(g, advTonePanel.toFloat(), "TONE AND STEREO");
     }
 
+    auto nameplate = headerPanel.reduced(10, 6);
+    g.setColour(DistraxLookAndFeel::silk());
+    g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
+    g.drawText("DISTRAX 03", nameplate.removeFromLeft(168), juce::Justification::centredLeft);
+    auto sub = headerPanel.reduced(10, 6).withTrimmedLeft(168).removeFromLeft(150);
+    g.setColour(DistraxLookAndFeel::amber());
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawText("LORENZO INNOCENTE", sub.removeFromTop(16), juce::Justification::centredLeft);
+    g.setColour(DistraxLookAndFeel::silkDim());
+    g.drawText("STEM ENHANCER", sub, juce::Justification::centredLeft);
+
     const float corr = processor.getEngine().getCorrelation();
-    auto corrLed = juce::Rectangle<float>(static_cast<float>(getWidth()) - 292.0f, 22.0f, 12.0f, 12.0f);
     juce::Colour corrColour = DistraxLookAndFeel::ledGreen();
     if (corr < 0.0f)
         corrColour = DistraxLookAndFeel::ledRed();
     else if (corr < 0.35f)
         corrColour = DistraxLookAndFeel::amber();
-    g.setColour(corrColour);
-    g.fillEllipse(corrLed);
+
+    auto phaseLed = juce::Rectangle<float>(static_cast<float>(advancedBtn.getX() - 78), 22.0f, 10.0f, 10.0f);
+    DistraxLookAndFeel::drawLed(g, phaseLed, corrColour, true);
     g.setColour(DistraxLookAndFeel::silk());
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("PHASE", static_cast<float>(getWidth()) - 276.0f, 18.0f, 58.0f, 18.0f, juce::Justification::centredLeft);
+    g.drawText("PHASE", advancedBtn.getX() - 64, 18, 52, 18, juce::Justification::centredLeft);
 
     if (processor.getEngine().isDetectedMono())
-        g.drawText("MONO", static_cast<float>(getWidth()) - 216.0f, 18.0f, 52.0f, 18.0f, juce::Justification::centredLeft);
+        g.drawText("MONO", advancedBtn.getX() - 118, 18, 48, 18, juce::Justification::centredLeft);
+
+    if (processor.getEngine().isAnalyzing())
+    {
+        g.setColour(DistraxLookAndFeel::amber());
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        const int pct = juce::roundToInt(processor.getEngine().getAnalyzeProgress() * 100.0f);
+        g.drawText("LEARN " + juce::String(pct) + "%", analyzeBtn.getRight() + 6, analyzeBtn.getY(), 78, analyzeBtn.getHeight(),
+                   juce::Justification::centredLeft);
+    }
 }
 
 void DistraxEditor::resized()
 {
-    auto area = getLocalBounds().reduced(28, 12);
-    auto top = area.removeFromTop(48);
-    top.removeFromLeft(250);
-    presetBox.setBounds(top.removeFromLeft(220).reduced(2, 10));
-    saveBtn.setBounds(top.removeFromLeft(58).reduced(2, 10));
-    loadBtn.setBounds(top.removeFromLeft(58).reduced(2, 10));
-    deleteBtn.setBounds(top.removeFromLeft(52).reduced(2, 10));
-    advancedBtn.setBounds(top.removeFromRight(100).reduced(2, 10));
+    auto area = getLocalBounds().reduced(34, 10);
 
-    auto profiles = area.removeFromTop(36);
-    const int pw = profiles.getWidth() / 8;
+    headerPanel = area.removeFromTop(42);
+    auto header = headerPanel.reduced(8, 6);
+    header.removeFromLeft(318);
+    advancedBtn.setBounds(header.removeFromRight(96).reduced(2, 2));
+    header.removeFromRight(86);
+    deleteBtn.setBounds(header.removeFromRight(48).reduced(2, 2));
+    loadBtn.setBounds(header.removeFromRight(54).reduced(2, 2));
+    saveBtn.setBounds(header.removeFromRight(54).reduced(2, 2));
+    presetBox.setBounds(header.reduced(4, 2));
+
+    area.removeFromTop(6);
+    auto strips = area.removeFromTop(48);
+    sourcePanel = strips.removeFromLeft(juce::roundToInt(strips.getWidth() * 0.62f));
+    strips.removeFromLeft(6);
+    modePanel = strips;
+
+    auto sourceInner = sourcePanel.reduced(8, 16);
+    const int pw = sourceInner.getWidth() / 8;
     for (int i = 0; i < profileButtons.size(); ++i)
-        profileButtons[i]->setBounds(profiles.removeFromLeft(pw).reduced(3, 4));
+        profileButtons[i]->setBounds(sourceInner.removeFromLeft(pw).reduced(2, 2));
 
-    auto modes = area.removeFromTop(34);
-    analyzeBtn.setBounds(modes.removeFromLeft(110).reduced(3, 3));
-    pureBtn.setBounds(modes.removeFromLeft(70).reduced(3, 3));
-    heatBtn.setBounds(modes.removeFromLeft(70).reduced(3, 3));
-    deEssBtn.setBounds(modes.removeFromLeft(80).reduced(3, 3));
+    auto modeInner = modePanel.reduced(8, 16);
+    analyzeBtn.setBounds(modeInner.removeFromLeft(92).reduced(2, 2));
+    modeInner.removeFromLeft(72);
+    pureBtn.setBounds(modeInner.removeFromLeft(64).reduced(2, 2));
+    heatBtn.setBounds(modeInner.removeFromLeft(64).reduced(2, 2));
+    deEssBtn.setBounds(modeInner.removeFromLeft(72).reduced(2, 2));
 
-    auto meterArea = area.removeFromRight(150);
-    meters.setBounds(meterArea.reduced(4));
+    area.removeFromTop(6);
 
     if (advanced)
     {
-        auto adv = area.removeFromBottom(210);
+        auto adv = area.removeFromBottom(196);
         layoutAdvanced(adv);
+        area.removeFromBottom(6);
     }
+    else
+    {
+        advMixPanel = {};
+        advCleanPanel = {};
+        advTonePanel = {};
+    }
+
+    meterPanel = area.removeFromRight(188);
+    meters.setBounds(meterPanel.reduced(8, 18));
+    area.removeFromRight(6);
 
     layoutSimple(area);
 }
 
+void DistraxEditor::placeKnobColumn(juce::Rectangle<int> slot, juce::Slider& knob, juce::Label& label,
+                                    juce::ToggleButton* onBtn, juce::ToggleButton* listenBtn,
+                                    bool reserveSwitchRows)
+{
+    auto area = slot.reduced(3, 2);
+    const bool reserveSwitches = reserveSwitchRows || onBtn != nullptr || listenBtn != nullptr;
+    if (reserveSwitches)
+    {
+        auto onRow = area.removeFromTop(18);
+        auto listenRow = area.removeFromTop(18);
+        if (onBtn != nullptr)
+            onBtn->setBounds(onRow.reduced(1, 0));
+        if (listenBtn != nullptr)
+            listenBtn->setBounds(listenRow.reduced(1, 0));
+        area.removeFromTop(2);
+    }
+
+    label.setBounds(area.removeFromBottom(14));
+    knob.setBounds(area);
+}
+
 void DistraxEditor::layoutSimple(juce::Rectangle<int> area)
 {
-    auto toggles = area.removeFromTop(28);
-    const int tw = toggles.getWidth() / 6;
-    auto placeT = [&](juce::ToggleButton& on, juce::ToggleButton& listen)
-    {
-        auto slot = toggles.removeFromLeft(tw).reduced(2, 2);
-        on.setBounds(slot.removeFromLeft(slot.getWidth() / 2));
-        listen.setBounds(slot);
-    };
-    placeT(inputOn, inputListen);
-    placeT(deNoiseOn, deNoiseListen);
-    placeT(deReverbOn, deReverbListen);
-    placeT(transientOn, transientListen);
-    placeT(enhanceOn, enhanceListen);
-    placeT(stereoOn, stereoListen);
+    const int gap = 6;
+    const int inputW = juce::jmax(112, area.getWidth() * 13 / 100);
+    const int restoreW = juce::jmax(210, area.getWidth() * 27 / 100);
+    const int sculptW = juce::jmax(210, area.getWidth() * 27 / 100);
 
-    auto knobs = area.removeFromTop(juce::jmin(area.getHeight(), 168));
-    const int kw = knobs.getWidth() / 8;
-    placeKnob(knobs.removeFromLeft(kw), inputKnob, inputLbl);
-    placeKnob(knobs.removeFromLeft(kw), deNoiseKnob, deNoiseLbl);
-    placeKnob(knobs.removeFromLeft(kw), deReverbKnob, deReverbLbl);
-    placeKnob(knobs.removeFromLeft(kw), transientKnob, transientLbl);
-    placeKnob(knobs.removeFromLeft(kw), enhanceKnob, enhanceLbl);
-    placeKnob(knobs.removeFromLeft(kw), stereoKnob, stereoLbl);
-    placeKnob(knobs.removeFromLeft(kw), outputKnob, outputLbl);
-    placeKnob(knobs, mixKnob, mixLbl);
+    inputPanel = area.removeFromLeft(inputW);
+    area.removeFromLeft(gap);
+    restorePanel = area.removeFromLeft(restoreW);
+    area.removeFromLeft(gap);
+    sculptPanel = area.removeFromLeft(sculptW);
+    area.removeFromLeft(gap);
+    outputPanel = area;
+
+    auto inputInner = inputPanel.reduced(6, 18);
+    placeKnobColumn(inputInner, inputKnob, inputLbl, &inputOn, &inputListen);
+
+    auto restoreInner = restorePanel.reduced(6, 18);
+    const int rw = restoreInner.getWidth() / 2;
+    placeKnobColumn(restoreInner.removeFromLeft(rw), deNoiseKnob, deNoiseLbl, &deNoiseOn, &deNoiseListen);
+    placeKnobColumn(restoreInner, deReverbKnob, deReverbLbl, &deReverbOn, &deReverbListen);
+
+    auto sculptInner = sculptPanel.reduced(6, 18);
+    const int sw = sculptInner.getWidth() / 2;
+    placeKnobColumn(sculptInner.removeFromLeft(sw), transientKnob, transientLbl, &transientOn, &transientListen);
+    placeKnobColumn(sculptInner, enhanceKnob, enhanceLbl, &enhanceOn, &enhanceListen);
+
+    auto outputInner = outputPanel.reduced(6, 18);
+    const int ow = outputInner.getWidth() / 3;
+    placeKnobColumn(outputInner.removeFromLeft(ow), stereoKnob, stereoLbl, &stereoOn, &stereoListen);
+    placeKnobColumn(outputInner.removeFromLeft(ow), outputKnob, outputLbl, nullptr, nullptr, true);
+    placeKnobColumn(outputInner, mixKnob, mixLbl, nullptr, nullptr, true);
 }
 
 void DistraxEditor::layoutAdvanced(juce::Rectangle<int> area)
 {
-    advTitle.setBounds(area.removeFromTop(18));
-    auto row1 = area.removeFromTop(area.getHeight() / 2);
-    auto row2 = area;
-    const int w1 = row1.getWidth() / 7;
-    placeKnob(row1.removeFromLeft(w1), deNoiseMix, deNoiseMixLbl);
-    placeKnob(row1.removeFromLeft(w1), deReverbMix, deReverbMixLbl);
-    placeKnob(row1.removeFromLeft(w1), transientMix, transientMixLbl);
-    placeKnob(row1.removeFromLeft(w1), enhanceMix, enhanceMixLbl);
-    placeKnob(row1.removeFromLeft(w1), stereoMix, stereoMixLbl);
-    placeKnob(row1.removeFromLeft(w1), driveKnob, driveLbl);
-    placeKnob(row1, hpfKnob, hpfLbl);
+    const int gap = 6;
+    const int w = (area.getWidth() - gap * 2) / 3;
+    advMixPanel = area.removeFromLeft(w);
+    area.removeFromLeft(gap);
+    advCleanPanel = area.removeFromLeft(w);
+    area.removeFromLeft(gap);
+    advTonePanel = area;
 
-    const int w2 = row2.getWidth() / 8;
-    placeKnob(row2.removeFromLeft(w2), deEssKnob, deEssLbl);
-    placeKnob(row2.removeFromLeft(w2), dnReleaseKnob, dnReleaseLbl);
-    placeKnob(row2.removeFromLeft(w2), drReleaseKnob, drReleaseLbl);
-    placeKnob(row2.removeFromLeft(w2), lowEndKnob, lowEndLbl);
-    placeKnob(row2.removeFromLeft(w2), monoMakerKnob, monoMakerLbl);
-    placeKnob(row2.removeFromLeft(w2), phaseFixKnob, phaseFixLbl);
-    placeKnob(row2.removeFromLeft(w2), dnFloorKnob, dnFloorLbl);
-    auto ch = row2.reduced(6);
-    channelLbl.setBounds(ch.removeFromTop(16));
-    channelModeBox.setBounds(ch.removeFromTop(26));
+    auto placeRow = [this](juce::Rectangle<int> panel, std::initializer_list<std::pair<juce::Slider*, juce::Label*>> knobs)
+    {
+        auto inner = panel.reduced(8, 20);
+        const int n = static_cast<int>(knobs.size());
+        const int kw = n > 0 ? inner.getWidth() / n : inner.getWidth();
+        for (auto& item : knobs)
+        {
+            auto slot = inner.removeFromLeft(kw);
+            placeKnobColumn(slot, *item.first, *item.second, nullptr, nullptr);
+        }
+    };
+
+    placeRow(advMixPanel, {
+        { &deNoiseMix, &deNoiseMixLbl }, { &deReverbMix, &deReverbMixLbl }, { &transientMix, &transientMixLbl },
+        { &enhanceMix, &enhanceMixLbl }, { &stereoMix, &stereoMixLbl }, { &driveKnob, &driveLbl }
+    });
+    placeRow(advCleanPanel, {
+        { &hpfKnob, &hpfLbl }, { &dnFloorKnob, &dnFloorLbl }, { &dnReleaseKnob, &dnReleaseLbl },
+        { &drReleaseKnob, &drReleaseLbl }, { &deEssKnob, &deEssLbl }
+    });
+
+    auto toneInner = advTonePanel.reduced(8, 20);
+    auto channelCol = toneInner.removeFromRight(92);
+    const int tw = toneInner.getWidth() / 3;
+    placeKnobColumn(toneInner.removeFromLeft(tw), lowEndKnob, lowEndLbl, nullptr, nullptr);
+    placeKnobColumn(toneInner.removeFromLeft(tw), monoMakerKnob, monoMakerLbl, nullptr, nullptr);
+    placeKnobColumn(toneInner, phaseFixKnob, phaseFixLbl, nullptr, nullptr);
+    channelLbl.setBounds(channelCol.removeFromTop(16));
+    channelModeBox.setBounds(channelCol.removeFromTop(26).reduced(2, 0));
 }
 
 void DistraxEditor::timerCallback()
@@ -501,58 +594,115 @@ void DistraxEditor::MeterComponent::setLevels(float l, float r, float g, float c
 
 void DistraxEditor::MeterComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat().reduced(4.0f);
-    g.setColour(juce::Colour(0xff101010));
-    g.fillRoundedRectangle(bounds, 4.0f);
-    g.setColour(juce::Colour(0xff3a3a3a));
-    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+    auto bounds = getLocalBounds().toFloat();
 
-    auto vu = bounds.removeFromTop(bounds.getHeight() * 0.58f).reduced(8.0f);
-    g.setColour(juce::Colour(0xff1a140c));
-    g.fillRoundedRectangle(vu, 3.0f);
+    auto vu = bounds.removeFromTop(bounds.getHeight() * 0.58f).reduced(2.0f);
+    g.setColour(juce::Colour(0xff2a2114));
+    g.fillRoundedRectangle(vu, 4.0f);
+    auto glass = vu.reduced(4.0f);
+    juce::ColourGradient lamp(juce::Colour(0xfff3d7a0), glass.getCentreX(), glass.getY(),
+                              juce::Colour(0xffc8964a), glass.getCentreX(), glass.getBottom(), false);
+    g.setGradientFill(lamp);
+    g.fillRoundedRectangle(glass, 3.0f);
 
-    const float level = juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.5f * 1.6f);
-    const float angle = juce::jmap(level, 0.0f, 1.0f, -0.85f, 0.85f);
-    const auto c = juce::Point<float>(vu.getCentreX(), vu.getBottom() - 8.0f);
-    const float needle = vu.getHeight() * 0.78f;
-    g.setColour(juce::Colour(0xffc8b48a));
-    g.drawLine(vu.getX() + 10.0f, vu.getY() + 16.0f, vu.getRight() - 10.0f, vu.getY() + 16.0f, 1.0f);
-    g.setColour(DistraxLookAndFeel::silk());
+    juce::ColourGradient vignette(juce::Colours::transparentBlack, glass.getCentreX(), glass.getCentreY(),
+                                  juce::Colour(0x66000000), glass.getX(), glass.getY(), true);
+    g.setGradientFill(vignette);
+    g.fillRoundedRectangle(glass, 3.0f);
+
+    g.setColour(juce::Colour(0xff3a2a16));
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("VU", vu.toNearestInt().removeFromTop(14), juce::Justification::centred);
+    g.drawText("VU", glass.toNearestInt().removeFromTop(14), juce::Justification::centred);
 
-    g.setColour(DistraxLookAndFeel::amber());
-    g.drawLine(c.x, c.y, c.x + std::sin(angle) * needle, c.y - std::cos(angle) * needle, 1.8f);
-    g.setColour(juce::Colour(0xff2a2a2a));
-    g.fillEllipse(c.x - 4.0f, c.y - 4.0f, 8.0f, 8.0f);
+    const float marks[] = { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, 0.0f, 1.0f, 3.0f };
+    const char* labels[] = { "-20", "-10", "-7", "-5", "-3", "0", "+1", "+3" };
+    const auto pivot = juce::Point<float>(glass.getCentreX(), glass.getBottom() - 8.0f);
+    const float arcR = juce::jmin(glass.getWidth() * 0.42f, glass.getHeight() * 0.72f);
 
-    auto leds = bounds.reduced(10.0f, 6.0f);
-    g.setColour(DistraxLookAndFeel::silk());
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("GR / ACT", leds.removeFromTop(14.0f).toNearestInt(), juce::Justification::centred);
-
-    const int segs = 16;
-    const float h = leds.getHeight() / static_cast<float>(segs);
-    const float act = juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.9f);
-    const int litAct = juce::roundToInt(act * static_cast<float>(segs));
-    const int litGr = juce::roundToInt(juce::jlimit(0.0f, 1.0f, gr) * static_cast<float>(segs));
-
-    for (int i = 0; i < segs; ++i)
+    auto dbToAngle = [](float db)
     {
-        auto seg = juce::Rectangle<float>(leds.getX(), leds.getBottom() - (static_cast<float>(i) + 1.0f) * h + 1.0f,
-                                          leds.getWidth() * 0.46f, h - 2.0f);
-        auto segR = seg.withX(leds.getX() + leds.getWidth() * 0.54f);
-        juce::Colour on = i > 12 ? DistraxLookAndFeel::ledRed() : (i > 8 ? DistraxLookAndFeel::amber() : DistraxLookAndFeel::ledGreen());
-        g.setColour(i < litAct ? on : DistraxLookAndFeel::ledOff());
-        g.fillRoundedRectangle(seg, 1.5f);
-        g.setColour(i < litGr ? DistraxLookAndFeel::amber() : DistraxLookAndFeel::ledOff());
-        g.fillRoundedRectangle(segR, 1.5f);
+        const float t = juce::jlimit(0.0f, 1.0f, (db + 20.0f) / 23.0f);
+        return juce::jmap(t, -0.95f, 0.95f);
+    };
+
+    for (int i = 0; i < 8; ++i)
+    {
+        const float a = dbToAngle(marks[i]);
+        const float inner = arcR * 0.78f;
+        const float outer = arcR * 0.92f;
+        g.setColour(marks[i] >= 0.0f ? juce::Colour(0xff8a1d16) : juce::Colour(0xff3a2a16));
+        g.drawLine(pivot.x + std::sin(a) * inner, pivot.y - std::cos(a) * inner,
+                   pivot.x + std::sin(a) * outer, pivot.y - std::cos(a) * outer, 1.2f);
+        g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+        const float lx = pivot.x + std::sin(a) * (arcR * 0.62f);
+        const float ly = pivot.y - std::cos(a) * (arcR * 0.62f);
+        g.drawText(labels[i], juce::Rectangle<float>(lx - 12.0f, ly - 6.0f, 24.0f, 12.0f).toNearestInt(),
+                   juce::Justification::centred);
     }
+
+    juce::Path redArc;
+    redArc.addCentredArc(pivot.x, pivot.y, arcR * 0.86f, arcR * 0.86f, 0.0f, dbToAngle(0.0f), dbToAngle(3.0f), true);
+    g.setColour(juce::Colour(0xff9a2218));
+    g.strokePath(redArc, juce::PathStrokeType(2.0f));
+
+    const float level = juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.5f * 1.55f);
+    const float needleAngle = juce::jmap(level, 0.0f, 1.0f, -0.95f, 0.95f);
+    {
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(glass.toNearestInt());
+        g.setColour(juce::Colour(0xff2a1a10));
+        g.drawLine(pivot.x, pivot.y,
+                   pivot.x + std::sin(needleAngle) * (arcR * 0.95f),
+                   pivot.y - std::cos(needleAngle) * (arcR * 0.95f), 1.6f);
+    }
+
+    g.setColour(juce::Colour(0xff6a6f76));
+    g.fillEllipse(pivot.x - 5.0f, pivot.y - 5.0f, 10.0f, 10.0f);
+    g.setColour(juce::Colour(0xffd8dde4));
+    g.fillEllipse(pivot.x - 2.5f, pivot.y - 2.5f, 5.0f, 5.0f);
+
+    bounds.removeFromTop(6.0f);
+    auto drawBar = [&g](juce::Rectangle<float> row, const juce::String& name, float amount)
+    {
+        g.setColour(DistraxLookAndFeel::silkDim());
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        auto label = row.removeFromLeft(28.0f);
+        g.drawText(name, label.toNearestInt(), juce::Justification::centredLeft);
+
+        const int segs = 16;
+        const float w = row.getWidth() / static_cast<float>(segs);
+        const int lit = juce::roundToInt(juce::jlimit(0.0f, 1.0f, amount) * static_cast<float>(segs));
+        for (int i = 0; i < segs; ++i)
+        {
+            auto seg = juce::Rectangle<float>(row.getX() + static_cast<float>(i) * w + 1.0f, row.getY() + 2.0f, w - 2.0f, row.getHeight() - 4.0f);
+            juce::Colour on = DistraxLookAndFeel::ledGreen();
+            if (i >= 12)
+                on = DistraxLookAndFeel::ledRed();
+            else if (i >= 9)
+                on = DistraxLookAndFeel::heat();
+            else if (i >= 6)
+                on = DistraxLookAndFeel::amber();
+            g.setColour(i < lit ? on : DistraxLookAndFeel::ledOff());
+            g.fillRoundedRectangle(seg, 1.2f);
+            if (i < lit)
+            {
+                g.setColour(on.withAlpha(0.25f));
+                g.fillRoundedRectangle(seg.expanded(0.6f), 1.2f);
+            }
+        }
+    };
+
+    drawBar(bounds.removeFromTop(18.0f), "GR", gr);
+    drawBar(bounds.removeFromTop(18.0f), "ACT", juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.9f));
+
+    g.setColour(DistraxLookAndFeel::silkDim());
+    g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+    g.drawText("-20    -10    -6    -3    0    +3", bounds.removeFromTop(12.0f).toNearestInt(), juce::Justification::centredRight);
 
     if (analyzing)
     {
-        auto bar = getLocalBounds().toFloat().reduced(8.0f).removeFromBottom(8.0f);
-        g.setColour(juce::Colour(0xff2a2a2a));
+        auto bar = bounds.removeFromBottom(6.0f);
+        g.setColour(juce::Colour(0xff24282e));
         g.fillRect(bar);
         g.setColour(DistraxLookAndFeel::amber());
         g.fillRect(bar.withWidth(bar.getWidth() * progress));

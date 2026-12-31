@@ -24,16 +24,26 @@ public:
                       int buttonX, int buttonY, int buttonW, int buttonH, juce::ComboBox& box) override;
 
     void drawLabel(juce::Graphics& g, juce::Label& label) override;
+    void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
+                          juce::Slider::SliderStyle, juce::Slider&) override {}
 
     juce::Font getLabelFont(juce::Label& label) override;
     juce::Font getTextButtonFont(juce::TextButton& button, int buttonHeight) override;
     juce::Font getComboBoxFont(juce::ComboBox& box) override;
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override;
 
-    static juce::Colour chassis() { return juce::Colour(0xff161616); }
-    static juce::Colour panel() { return juce::Colour(0xff1e1e1e); }
-    static juce::Colour silk() { return juce::Colour(0xffe8e0d0); }
+    static juce::Colour chassis() { return juce::Colour(0xff121418); }
+    static juce::Colour face() { return juce::Colour(0xff1a1d22); }
+    static juce::Colour recess() { return juce::Colour(0xff0f1115); }
+    static juce::Colour silk() { return juce::Colour(0xfff0e6d2); }
+    static juce::Colour silkDim() { return juce::Colour(0xffb7ad9c); }
     static juce::Colour amber() { return juce::Colour(0xffffb347); }
+    static juce::Colour heat() { return juce::Colour(0xffff6a2a); }
+    static juce::Colour cyan() { return juce::Colour(0xff7ad7ff); }
     static juce::Colour ledRed() { return juce::Colour(0xffff3b2f); }
     static juce::Colour ledGreen() { return juce::Colour(0xff3dff7a); }
-    static juce::Colour ledOff() { return juce::Colour(0xff2a2a2a); }
+    static juce::Colour ledOff() { return juce::Colour(0xff24282e); }
+
+    static void drawLed(juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour colour, bool on);
+    static void drawRecessedPanel(juce::Graphics& g, juce::Rectangle<float> bounds, const juce::String& title);
 };

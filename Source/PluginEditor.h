@@ -37,6 +37,9 @@ private:
     void styleKnob(juce::Slider& s, bool big);
     void attachKnob(juce::Slider& s, const juce::String& id, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att);
     void attachButton(juce::ToggleButton& b, const juce::String& id, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& att);
+    void placeKnobColumn(juce::Rectangle<int> slot, juce::Slider& knob, juce::Label& label,
+                         juce::ToggleButton* onBtn, juce::ToggleButton* listenBtn,
+                         bool reserveSwitchRows = false);
 
     DistraxProcessor& processor;
     DistraxLookAndFeel lnf;
@@ -52,14 +55,13 @@ private:
     juce::Slider inputKnob, deNoiseKnob, deReverbKnob, transientKnob, enhanceKnob, stereoKnob, outputKnob, mixKnob;
     juce::Label inputLbl, deNoiseLbl, deReverbLbl, transientLbl, enhanceLbl, stereoLbl, outputLbl, mixLbl;
 
-    juce::ToggleButton inputOn { "IN" }, deNoiseOn { "DN" }, deReverbOn { "DR" }, transientOn { "TR" }, enhanceOn { "EN" }, stereoOn { "ST" };
+    juce::ToggleButton inputOn { "ON" }, deNoiseOn { "ON" }, deReverbOn { "ON" }, transientOn { "ON" }, enhanceOn { "ON" }, stereoOn { "ON" };
     juce::ToggleButton inputListen { "LISTEN" }, deNoiseListen { "LISTEN" }, deReverbListen { "LISTEN" };
     juce::ToggleButton transientListen { "LISTEN" }, enhanceListen { "LISTEN" }, stereoListen { "LISTEN" };
 
     juce::Slider deNoiseMix, deReverbMix, transientMix, enhanceMix, stereoMix;
     juce::Slider driveKnob, hpfKnob, deEssKnob, dnReleaseKnob, drReleaseKnob, lowEndKnob, monoMakerKnob, phaseFixKnob, dnFloorKnob;
     juce::ComboBox channelModeBox;
-    juce::Label advTitle;
 
     juce::Label deNoiseMixLbl, deReverbMixLbl, transientMixLbl, enhanceMixLbl, stereoMixLbl;
     juce::Label driveLbl, hpfLbl, deEssLbl, dnReleaseLbl, drReleaseLbl, lowEndLbl, monoMakerLbl, phaseFixLbl, dnFloorLbl, channelLbl;
@@ -76,6 +78,10 @@ private:
     std::unique_ptr<SliderAtt> driveAtt, hpfAtt, deEssAtt, dnReleaseAtt, drReleaseAtt, lowEndAtt, monoMakerAtt, phaseFixAtt, dnFloorAtt;
     std::unique_ptr<ButtonAtt> inputOnAtt, deNoiseOnAtt, deReverbOnAtt, transientOnAtt, enhanceOnAtt, stereoOnAtt;
     std::unique_ptr<ComboAtt> channelAtt;
+
+    juce::Rectangle<int> headerPanel, sourcePanel, modePanel;
+    juce::Rectangle<int> inputPanel, restorePanel, sculptPanel, outputPanel, meterPanel;
+    juce::Rectangle<int> advMixPanel, advCleanPanel, advTonePanel;
 
     bool advanced = false;
     juce::ComponentBoundsConstrainer constrainer;
