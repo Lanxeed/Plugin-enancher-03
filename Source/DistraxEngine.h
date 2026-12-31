@@ -46,10 +46,13 @@ private:
         Envelope transSlow;
         Envelope deHarshEnv;
         Envelope deEssEnv;
+        Envelope deEssFullEnv;
         Envelope airEnv;
         float noiseFloor[kBands] { 1.0e-4f, 1.0e-4f, 1.0e-4f, 1.0e-4f };
         float deNoiseGain[kBands] { 1.0f, 1.0f, 1.0f, 1.0f };
         float deReverbGain[kBands] { 1.0f, 1.0f, 1.0f, 1.0f };
+        float reverbPeak[kBands] { 0.0f, 0.0f, 0.0f, 0.0f };
+        int reverbHold[kBands] { 0, 0, 0, 0 };
         Biquad mud;
         Biquad pultecBoost;
         Biquad pultecCut;
@@ -93,6 +96,9 @@ private:
     float atkTrans = 0.35f, relTrans = 0.08f;
     float atkSus = 0.01f, relSus = 0.003f;
     float gainSmooth = 0.05f;
+    float gainOpen = 0.2f;
+    float reverbOpen = 0.25f;
+    float peakDecay = 0.002f;
     float paramSmooth = 0.02f;
     float corrAtk = 0.01f, corrRel = 0.002f;
     float corrMix = 0.002f;
@@ -118,6 +124,10 @@ private:
     double bandMin[kBands] { 1.0, 1.0, 1.0, 1.0 };
     double bandSum[kBands] { 0.0, 0.0, 0.0, 0.0 };
     float analyzeEnv[kBands] {};
+    float analyzeFullEnv = 0.0f;
+    float analyzeQuiet[256] {};
+    int analyzeQuietCount = 0;
+    int analyzeQuietHop = 0;
     float analyzeSlow = 0.0f;
     float analyzeFast = 0.0f;
     double tailSum = 0.0;
