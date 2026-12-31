@@ -59,8 +59,12 @@ jobs:
         run: |
           $exe = Get-ChildItem -Path "pluginval" -Recurse -Filter "pluginval.exe" | Select-Object -First 1
           if (-not $exe) { throw "pluginval.exe not found" }
-          & $exe.FullName --strictness-level 8 --validate-in-process --verbose "$env:VST3_PATH"
-          if ($LASTEXITCODE -ne 0) { throw "pluginval failed with exit code $LASTEXITCODE" }
+          & $exe.FullName --strictness-level 8 --validate-in-process --verbose --timeout-ms 60000 "$env:VST3_PATH" 2>&1 | Tee-Object -FilePath pluginval.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content pluginval.log | Write-Host
+            throw "pluginval failed with exit code $code"
+          }
 
       - name: Package VST3 zip
         shell: pwsh

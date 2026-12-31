@@ -96,9 +96,22 @@ void PresetManager::applyFactoryPreset(const juce::String& name)
     setFloat("globalMix", 1.0f);
 }
 
-bool PresetManager::saveUserPreset(const juce::String& name)
+namespace
+{
+juce::String sanitizePresetName(const juce::String& name)
 {
     const auto trimmed = name.trim();
+    if (trimmed.isEmpty() || trimmed == "." || trimmed.contains(".."))
+        return {};
+    if (trimmed.containsAnyOf("\\/:*?\"<>|"))
+        return {};
+    return trimmed;
+}
+}
+
+bool PresetManager::saveUserPreset(const juce::String& name)
+{
+    const auto trimmed = sanitizePresetName(name);
     if (trimmed.isEmpty() || isFactoryPreset(trimmed))
         return false;
 
@@ -123,7 +136,11 @@ bool PresetManager::loadPreset(const juce::String& name)
         return true;
     }
 
-    const auto file = getPresetDirectory().getChildFile(name + ".distrax");
+    const auto safe = sanitizePresetName(name);
+    if (safe.isEmpty())
+        return false;
+
+    const auto file = getPresetDirectory().getChildFile(safe + ".distrax");
     if (! file.existsAsFile())
         return false;
 
@@ -141,7 +158,11 @@ bool PresetManager::deleteUserPreset(const juce::String& name)
     if (isFactoryPreset(name))
         return false;
 
-    const auto file = getPresetDirectory().getChildFile(name + ".distrax");
+    const auto safe = sanitizePresetName(name);
+    if (safe.isEmpty())
+        return false;
+
+    const auto file = getPresetDirectory().getChildFile(safe + ".distrax");
     if (! file.existsAsFile())
         return false;
 

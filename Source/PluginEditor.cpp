@@ -12,8 +12,11 @@ void setupLabel(juce::Label& l, const juce::String& text)
 
 void placeKnob(juce::Rectangle<int> slot, juce::Slider& knob, juce::Label& label)
 {
-    label.setBounds(slot.removeFromBottom(16));
-    knob.setBounds(slot.reduced(4));
+    auto area = slot.reduced(4, 2);
+    const int labelH = 16;
+    const int knobH = juce::jmin(area.getHeight() - labelH, juce::jmax(96, area.getWidth() + 20));
+    knob.setBounds(area.removeFromTop(knobH));
+    label.setBounds(area.removeFromTop(labelH));
 }
 }
 
@@ -199,19 +202,11 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
 
     saveBtn.onClick = [this]
     {
-        auto* aw = new juce::AlertWindow("Save Preset", "Preset name:", juce::AlertWindow::NoIcon);
-        aw->addTextEditor("name", processor.getPresetManager().getCurrentPresetName());
-        aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
-        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this, aw](int result)
-        {
-            if (result == 1)
-            {
-                processor.getPresetManager().saveUserPreset(aw->getTextEditorContents("name"));
-                refreshPresetBox();
-            }
-            delete aw;
-        }), true);
+        auto name = processor.getPresetManager().getCurrentPresetName();
+        if (processor.getPresetManager().isFactoryPreset(name) || name.isEmpty())
+            name = "User Preset";
+        processor.getPresetManager().saveUserPreset(name);
+        refreshPresetBox();
     };
     loadBtn.onClick = [this]
     {
@@ -229,6 +224,7 @@ DistraxEditor::DistraxEditor(DistraxProcessor& p)
     };
 
     setAdvancedVisible(false);
+    resized();
     startTimerHz(30);
 }
 
@@ -270,6 +266,11 @@ void DistraxEditor::refreshPresetBox()
     presetBox.setText(processor.getPresetManager().getCurrentPresetName(), juce::dontSendNotification);
 }
 
+void DistraxEditor::showAdvancedPanel(bool shouldBeVisible)
+{
+    setAdvancedVisible(shouldBeVisible);
+}
+
 void DistraxEditor::setAdvancedVisible(bool shouldBeVisible)
 {
     advanced = shouldBeVisible;
@@ -287,8 +288,11 @@ void DistraxEditor::setAdvancedVisible(bool shouldBeVisible)
     for (auto* c : adv)
         c->setVisible(advanced);
 
-    setSize(getWidth(), advanced ? 860 : 640);
-    resized();
+    const int targetH = advanced ? 860 : 640;
+    if (getHeight() != targetH)
+        setSize(getWidth(), targetH);
+    else
+        resized();
 }
 
 void DistraxEditor::paint(juce::Graphics& g)
@@ -345,7 +349,7 @@ void DistraxEditor::paint(juce::Graphics& g)
     }
 
     const float corr = processor.getEngine().getCorrelation();
-    auto corrLed = juce::Rectangle<float>(static_cast<float>(getWidth()) - 168.0f, 22.0f, 12.0f, 12.0f);
+    auto corrLed = juce::Rectangle<float>(static_cast<float>(getWidth()) - 292.0f, 22.0f, 12.0f, 12.0f);
     juce::Colour corrColour = DistraxLookAndFeel::ledGreen();
     if (corr < 0.0f)
         corrColour = DistraxLookAndFeel::ledRed();
@@ -355,10 +359,10 @@ void DistraxEditor::paint(juce::Graphics& g)
     g.fillEllipse(corrLed);
     g.setColour(DistraxLookAndFeel::silk());
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("PHASE", static_cast<float>(getWidth()) - 152.0f, 18.0f, 50.0f, 18.0f, juce::Justification::centredLeft);
+    g.drawText("PHASE", static_cast<float>(getWidth()) - 276.0f, 18.0f, 58.0f, 18.0f, juce::Justification::centredLeft);
 
     if (processor.getEngine().isDetectedMono())
-        g.drawText("MONO", static_cast<float>(getWidth()) - 100.0f, 18.0f, 50.0f, 18.0f, juce::Justification::centredLeft);
+        g.drawText("MONO", static_cast<float>(getWidth()) - 216.0f, 18.0f, 52.0f, 18.0f, juce::Justification::centredLeft);
 }
 
 void DistraxEditor::resized()
@@ -412,15 +416,16 @@ void DistraxEditor::layoutSimple(juce::Rectangle<int> area)
     placeT(enhanceOn, enhanceListen);
     placeT(stereoOn, stereoListen);
 
-    const int kw = area.getWidth() / 8;
-    placeKnob(area.removeFromLeft(kw), inputKnob, inputLbl);
-    placeKnob(area.removeFromLeft(kw), deNoiseKnob, deNoiseLbl);
-    placeKnob(area.removeFromLeft(kw), deReverbKnob, deReverbLbl);
-    placeKnob(area.removeFromLeft(kw), transientKnob, transientLbl);
-    placeKnob(area.removeFromLeft(kw), enhanceKnob, enhanceLbl);
-    placeKnob(area.removeFromLeft(kw), stereoKnob, stereoLbl);
-    placeKnob(area.removeFromLeft(kw), outputKnob, outputLbl);
-    placeKnob(area, mixKnob, mixLbl);
+    auto knobs = area.removeFromTop(juce::jmin(area.getHeight(), 168));
+    const int kw = knobs.getWidth() / 8;
+    placeKnob(knobs.removeFromLeft(kw), inputKnob, inputLbl);
+    placeKnob(knobs.removeFromLeft(kw), deNoiseKnob, deNoiseLbl);
+    placeKnob(knobs.removeFromLeft(kw), deReverbKnob, deReverbLbl);
+    placeKnob(knobs.removeFromLeft(kw), transientKnob, transientLbl);
+    placeKnob(knobs.removeFromLeft(kw), enhanceKnob, enhanceLbl);
+    placeKnob(knobs.removeFromLeft(kw), stereoKnob, stereoLbl);
+    placeKnob(knobs.removeFromLeft(kw), outputKnob, outputLbl);
+    placeKnob(knobs, mixKnob, mixLbl);
 }
 
 void DistraxEditor::layoutAdvanced(juce::Rectangle<int> area)
@@ -457,21 +462,32 @@ void DistraxEditor::timerCallback()
                      e.isAnalyzing(), e.getAnalyzeProgress());
     analyzeBtn.setButtonText(e.isAnalyzing() ? "LEARNING" : "ANALYZE");
 
-    const int profile = static_cast<int>(processor.getAPVTS().getRawParameterValue("profile")->load());
+    auto* profileValue = processor.getAPVTS().getRawParameterValue("profile");
+    auto* modeValue = processor.getAPVTS().getRawParameterValue("soundMode");
+    auto* deEssValue = processor.getAPVTS().getRawParameterValue("deEssOn");
+    if (profileValue == nullptr || modeValue == nullptr || deEssValue == nullptr)
+        return;
+
+    const int profile = static_cast<int>(profileValue->load());
     for (int i = 0; i < profileButtons.size(); ++i)
         profileButtons[i]->setToggleState(i == profile, juce::dontSendNotification);
 
-    const int mode = static_cast<int>(processor.getAPVTS().getRawParameterValue("soundMode")->load());
+    const int mode = static_cast<int>(modeValue->load());
     pureBtn.setToggleState(mode == 0, juce::dontSendNotification);
     heatBtn.setToggleState(mode == 1, juce::dontSendNotification);
-    deEssBtn.setToggleState(processor.getAPVTS().getRawParameterValue("deEssOn")->load() >= 0.5f, juce::dontSendNotification);
+    deEssBtn.setToggleState(deEssValue->load() >= 0.5f, juce::dontSendNotification);
 
-    inputListen.setToggleState(processor.getAPVTS().getRawParameterValue("inputListen")->load() >= 0.5f, juce::dontSendNotification);
-    deNoiseListen.setToggleState(processor.getAPVTS().getRawParameterValue("deNoiseListen")->load() >= 0.5f, juce::dontSendNotification);
-    deReverbListen.setToggleState(processor.getAPVTS().getRawParameterValue("deReverbListen")->load() >= 0.5f, juce::dontSendNotification);
-    transientListen.setToggleState(processor.getAPVTS().getRawParameterValue("transientListen")->load() >= 0.5f, juce::dontSendNotification);
-    enhanceListen.setToggleState(processor.getAPVTS().getRawParameterValue("enhanceListen")->load() >= 0.5f, juce::dontSendNotification);
-    stereoListen.setToggleState(processor.getAPVTS().getRawParameterValue("stereoListen")->load() >= 0.5f, juce::dontSendNotification);
+    auto syncListen = [this](juce::ToggleButton& button, const char* id)
+    {
+        if (auto* v = processor.getAPVTS().getRawParameterValue(id))
+            button.setToggleState(v->load() >= 0.5f, juce::dontSendNotification);
+    };
+    syncListen(inputListen, "inputListen");
+    syncListen(deNoiseListen, "deNoiseListen");
+    syncListen(deReverbListen, "deReverbListen");
+    syncListen(transientListen, "transientListen");
+    syncListen(enhanceListen, "enhanceListen");
+    syncListen(stereoListen, "stereoListen");
 
     analyzeBtn.setEnabled(! e.isAnalyzing());
     repaint();

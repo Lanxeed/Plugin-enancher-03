@@ -225,6 +225,35 @@ struct OnePole
     }
 };
 
+struct DcBlock
+{
+    float x1 = 0.0f;
+    float y1 = 0.0f;
+
+    void reset() noexcept { x1 = y1 = 0.0f; }
+
+    float process(float x) noexcept
+    {
+        const float y = x - x1 + 0.995f * y1;
+        x1 = x;
+        y1 = flushDenormal(y);
+        return y1;
+    }
+};
+
+struct Smoother
+{
+    float z = 0.0f;
+
+    void reset(float v) noexcept { z = v; }
+
+    float process(float target, float c) noexcept
+    {
+        z = flushDenormal(z + c * (target - z));
+        return z;
+    }
+};
+
 inline float softClip(float x) noexcept
 {
     const float a = std::abs(x);

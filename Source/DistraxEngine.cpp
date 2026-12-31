@@ -14,6 +14,15 @@ void DistraxEngine::prepare(double sampleRate, int maxBlockSize, int numChannels
     analyzeTarget = static_cast<int>(2.5 * sr);
     updateFilters();
     reset();
+    inGainSm.reset(dbToGain(p.inputGainDb));
+    outGainSm.reset(dbToGain(p.outputGainDb));
+    mixSm.reset(p.globalMix);
+    deNoiseAmtSm.reset(p.deNoiseAmount);
+    deReverbAmtSm.reset(p.deReverbAmount);
+    transAmtSm.reset(p.transientAmount);
+    enhanceAmtSm.reset(p.enhanceAmount);
+    widthSm.reset(p.stereoWidth);
+    driveSm.reset(p.drive);
 }
 
 void DistraxEngine::reset()
@@ -34,6 +43,7 @@ void DistraxEngine::reset()
         s.exciteHp.reset();
         s.monoLp.reset();
         s.heatLp.z = 0.0f;
+        s.dcBlock.reset();
         s.transFast.reset();
         s.transSlow.reset();
         s.deHarshEnv.reset();
@@ -59,6 +69,12 @@ void DistraxEngine::reset()
     vuZL = vuZR = 0.0f;
     grSmooth = 0.0f;
     monoDetect = 1.0f;
+    monoBlend = 0.0f;
+    analyzeProbe.heatLp.z = 0.0f;
+    analyzeProbe.dcBlock.reset();
+    analyzeProbe.lp1.reset(); analyzeProbe.hp1.reset();
+    analyzeProbe.lp2.reset(); analyzeProbe.hp2.reset();
+    analyzeProbe.lp3.reset(); analyzeProbe.hp3.reset();
 }
 
 void DistraxEngine::setParameters(const EngineParams& params)
@@ -69,11 +85,21 @@ void DistraxEngine::setParameters(const EngineParams& params)
         || std::abs(p.lowEnd - applied.lowEnd) > 0.001f
         || std::abs(p.enhanceAmount - applied.enhanceAmount) > 0.001f
         || std::abs(p.monoMakerHz - applied.monoMakerHz) > 0.05f
+        || std::abs(p.deNoiseRelease - applied.deNoiseRelease) > 0.0005f
+        || std::abs(p.deReverbRelease - applied.deReverbRelease) > 0.0005f
         || p.soundMode != applied.soundMode)
     {
         filtersDirty = true;
     }
     applied = p;
+}
+
+void DistraxEngine::updateRuntimeCoeffs()
+{
+    const auto& spec = profileSpec(p.profile);
+    const float scale = spec.envScale;
+    relSlow = timeToCoeff(std::max(0.08f, p.deReverbRelease) / scale, sr);
+    gainSmooth = timeToCoeff(std::max(0.02f, p.deNoiseRelease), sr);
 }
 
 void DistraxEngine::updateFilters()
@@ -95,6 +121,12 @@ void DistraxEngine::updateFilters()
     atkSus = timeToCoeff(0.020f / scale, sr);
     relSus = timeToCoeff(0.180f / scale, sr);
     gainSmooth = timeToCoeff(std::max(0.02f, p.deNoiseRelease), sr);
+    paramSmooth = timeToCoeff(0.012f, sr);
+    corrAtk = timeToCoeff(0.012f, sr);
+    corrRel = timeToCoeff(0.080f, sr);
+    corrMix = timeToCoeff(0.040f, sr);
+    widthCoeff = timeToCoeff(0.020f, sr);
+    monoCoeff = timeToCoeff(0.050f, sr);
 
     const float mudAmt = spec.lowEndEnhance ? 0.0f : (-1.2f - 3.4f * p.lowEnd);
     const float boostDb = spec.lowEndEnhance ? (1.4f + 4.2f * p.lowEnd) : 0.0f;
@@ -121,6 +153,13 @@ void DistraxEngine::updateFilters()
         s.exciteHp.setHighpass(sr, std::min(spec.airHz * 0.45f, 4500.0f), 0.70710678f);
         s.monoLp.setLowpass(sr, clamp(p.monoMakerHz, 40.0f, 400.0f), 0.70710678f);
     }
+
+    analyzeProbe.lp1.setLowpass(sr, x1);
+    analyzeProbe.hp1.setHighpass(sr, x1);
+    analyzeProbe.lp2.setLowpass(sr, x2);
+    analyzeProbe.hp2.setHighpass(sr, x2);
+    analyzeProbe.lp3.setLowpass(sr, x3);
+    analyzeProbe.hp3.setHighpass(sr, x3);
 
     sideMonoLp.setLowpass(sr, clamp(p.monoMakerHz, 40.0f, 400.0f), 0.70710678f);
     filtersDirty = false;
@@ -167,7 +206,7 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
     if (p.deNoiseOn)
     {
         const float floorLin = dbToGain(p.deNoiseFloorDb);
-        const float amount = clamp(p.deNoiseAmount, 0.0f, 1.0f);
+        const float amount = clamp(deNoiseAmtSm.z, 0.0f, 1.0f);
         for (int b = 0; b < kBands; ++b)
         {
             const float env = s.bandEnv[b].process(bands[b], atkFast, relFast);
@@ -207,7 +246,7 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
     float reverbDelta = 0.0f;
     if (p.deReverbOn)
     {
-        const float amount = clamp(p.deReverbAmount, 0.0f, 1.0f);
+        const float amount = clamp(deReverbAmtSm.z, 0.0f, 1.0f);
         for (int b = 0; b < kBands; ++b)
         {
             const float fast = s.fastEnv[b].process(denoised[b], atkFast, relFast);
@@ -246,8 +285,8 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
         if (fast > slow * 1.12f && slow > 1.0e-6f)
         {
             const float ratio = clamp(fast / slow, 1.0f, 6.0f);
-            boost = 1.0f + p.transientAmount * 0.85f * (ratio - 1.0f);
-            boost = clamp(boost, 1.0f, 1.0f + 1.8f * p.transientAmount);
+            boost = 1.0f + transAmtSm.z * 0.85f * (ratio - 1.0f);
+            boost = clamp(boost, 1.0f, 1.0f + 1.8f * transAmtSm.z);
         }
         const float wet = y * boost;
         transDelta = wet - y;
@@ -261,7 +300,8 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
     {
         const float harsh = s.deHarsh.process(y);
         const float harshEnv = s.deHarshEnv.process(harsh, atkFast, relFast);
-        const float harshAmt = clamp((harshEnv - 0.04f) * 6.0f, 0.0f, 1.0f) * p.enhanceAmount;
+        const float enhanceAmt = clamp(enhanceAmtSm.z, 0.0f, 1.0f);
+        const float harshAmt = clamp((harshEnv - 0.04f) * 6.0f, 0.0f, 1.0f) * enhanceAmt;
         y = y + harshAmt * (harsh - y);
 
         if (p.deEssOn)
@@ -280,7 +320,7 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
         const float even = evenHarmonic(hf);
         const float airFollow = s.airEnv.process(y, atkFast, relFast);
         const float airAmt = clamp(airFollow * 3.0f, 0.0f, 1.0f);
-        float excited = y + p.enhanceAmount * (0.22f * even + 0.10f * hf);
+        float excited = y + enhanceAmt * (0.22f * even + 0.10f * hf);
         excited = s.airShelf.process(excited);
         y = y + airAmt * (excited - y);
 
@@ -294,7 +334,7 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
             y = s.mud.process(y);
         }
 
-        const float drive = clamp(p.drive, 0.0f, 1.0f);
+        const float drive = clamp(driveSm.z, 0.0f, 1.0f);
         if (p.soundMode == static_cast<int>(SoundMode::Heat))
         {
             const float g = 1.0f + 3.4f * drive + 0.35f;
@@ -315,6 +355,7 @@ float DistraxEngine::processChannel(int chIndex, float x, float /*dry*/, float* 
         }
 
         y = preEnhance + p.enhanceMix * (y - preEnhance);
+        y = s.dcBlock.process(y);
         if (listen == ListenTarget::Enhance)
             listenSample = y - preEnhance;
     }
@@ -332,27 +373,35 @@ void DistraxEngine::applyStereo(float& l, float& r, float dryL, float dryR) noex
 
     const float absL = std::abs(l);
     const float absR = std::abs(r);
-    const float eL = corrEnvL.process(l, 0.01f, 0.002f);
-    const float eR = corrEnvR.process(r, 0.01f, 0.002f);
-    corrEnvLR.y += 0.01f * ((l * r) - corrEnvLR.y);
+    const float eL = corrEnvL.process(l, corrAtk, corrRel);
+    const float eR = corrEnvR.process(r, corrAtk, corrRel);
+    corrEnvLR.y += corrAtk * ((l * r) - corrEnvLR.y);
     const float denom = std::sqrt(std::max(eL * eR, 1.0e-12f));
     const float instCorr = denom > 1.0e-6f ? clamp(corrEnvLR.y / denom, -1.0f, 1.0f) : 1.0f;
-    corrSmooth += 0.002f * (instCorr - corrSmooth);
+    corrSmooth += corrMix * (instCorr - corrSmooth);
 
     const float diff = std::abs(absL - absR);
     const float sum = absL + absR + 1.0e-6f;
     const float monoScore = 1.0f - clamp(diff / sum * 4.0f + std::abs(side) * 8.0f, 0.0f, 1.0f);
-    monoDetect += 0.0015f * (monoScore - monoDetect);
+    monoDetect += monoCoeff * (monoScore - monoDetect);
     detectedMono.store(monoDetect > 0.92f && corrSmooth > 0.97f, std::memory_order_relaxed);
 
-    const bool forceMono = p.channelMode == static_cast<int>(ChannelMode::Mono)
-                           || (p.channelMode == static_cast<int>(ChannelMode::Auto) && detectedMono.load(std::memory_order_relaxed));
+    float monoTarget = 0.0f;
+    if (p.channelMode == static_cast<int>(ChannelMode::Mono))
+        monoTarget = 1.0f;
+    else if (p.channelMode == static_cast<int>(ChannelMode::Auto) && detectedMono.load(std::memory_order_relaxed))
+        monoTarget = 1.0f;
+    monoBlend += monoCoeff * (monoTarget - monoBlend);
 
-    if (forceMono)
+    if (monoBlend > 0.0005f)
     {
-        l = r = mid;
-        corrMeter.store(1.0f, std::memory_order_relaxed);
-        return;
+        l = l + monoBlend * (mid - l);
+        r = r + monoBlend * (mid - r);
+        if (monoBlend > 0.995f)
+        {
+            corrMeter.store(1.0f, std::memory_order_relaxed);
+            return;
+        }
     }
 
     if (! p.stereoOn)
@@ -361,8 +410,8 @@ void DistraxEngine::applyStereo(float& l, float& r, float dryL, float dryR) noex
         return;
     }
 
-    const float width = clamp(p.stereoWidth, 0.0f, 1.0f) * 2.0f;
-    widthSmooth += 0.01f * (width - widthSmooth);
+    const float width = clamp(widthSm.z, 0.0f, 1.0f) * 2.0f;
+    widthSmooth += widthCoeff * (width - widthSmooth);
     side *= widthSmooth;
 
     if (corrSmooth < 0.15f)
@@ -389,6 +438,12 @@ void DistraxEngine::applyStereo(float& l, float& r, float dryL, float dryR) noex
 
 void DistraxEngine::startAnalyze()
 {
+    analyzeRequest.store(true, std::memory_order_release);
+    analyzeProgress.store(0.0f, std::memory_order_relaxed);
+}
+
+void DistraxEngine::beginAnalyzeOnAudioThread()
+{
     analyzeCount = 0;
     sumSq = 0.0;
     peakAbs = 0.0;
@@ -402,6 +457,9 @@ void DistraxEngine::startAnalyze()
         bandMin[b] = 1.0;
         bandSum[b] = 0.0;
     }
+    analyzeProbe.lp1.reset(); analyzeProbe.hp1.reset();
+    analyzeProbe.lp2.reset(); analyzeProbe.hp2.reset();
+    analyzeProbe.lp3.reset(); analyzeProbe.hp3.reset();
     resultReady.store(false, std::memory_order_relaxed);
     analyzeProgress.store(0.0f, std::memory_order_relaxed);
     analyzing.store(true, std::memory_order_release);
@@ -451,7 +509,10 @@ void DistraxEngine::finishAnalyze()
 
     AnalyzeResult r;
     const float targetRms = dbToGain(-18.0f);
-    r.inputGainDb = clamp(gainToDb(targetRms / std::max(rms, 1.0e-5f)), -12.0f, 12.0f);
+    if (rms < dbToGain(-60.0f))
+        r.inputGainDb = 0.0f;
+    else
+        r.inputGainDb = clamp(gainToDb(targetRms / std::max(rms, 1.0e-5f)), -12.0f, 12.0f);
 
     float floorAvg = 0.0f;
     for (int b = 0; b < kBands; ++b)
@@ -499,6 +560,11 @@ void DistraxEngine::process(float* const* channels, int numChannels, int numSamp
 
     if (filtersDirty)
         updateFilters();
+    else
+        updateRuntimeCoeffs();
+
+    if (analyzeRequest.exchange(false, std::memory_order_acq_rel))
+        beginAnalyzeOnAudioThread();
 
     const int nCh = std::min(numChannels, 2);
     float* left = channels[0];
@@ -508,13 +574,23 @@ void DistraxEngine::process(float* const* channels, int numChannels, int numSamp
     if (right == nullptr)
         right = left;
 
-    const float inG = dbToGain(p.inputGainDb);
-    const float outG = dbToGain(p.outputGainDb);
+    const float inTarget = p.inputOn ? dbToGain(p.inputGainDb) : 1.0f;
+    const float outTarget = dbToGain(p.outputGainDb);
     const auto listen = static_cast<ListenTarget>(p.listen);
     float grAcc = 0.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
+        const float inG = inGainSm.process(inTarget, paramSmooth);
+        const float outG = outGainSm.process(outTarget, paramSmooth);
+        deNoiseAmtSm.process(p.deNoiseAmount, paramSmooth);
+        deReverbAmtSm.process(p.deReverbAmount, paramSmooth);
+        transAmtSm.process(p.transientAmount, paramSmooth);
+        enhanceAmtSm.process(p.enhanceAmount, paramSmooth);
+        widthSm.process(p.stereoWidth, paramSmooth);
+        driveSm.process(p.drive, paramSmooth);
+        const float mix = mixSm.process(clamp(p.globalMix, 0.0f, 1.0f), paramSmooth);
+
         const float dryL = sanitize(left[i]);
         const float dryR = sanitize(right[i]);
         float l = dryL * inG;
@@ -523,8 +599,7 @@ void DistraxEngine::process(float* const* channels, int numChannels, int numSamp
         float bandsL[kBands] {};
         if (analyzing.load(std::memory_order_relaxed))
         {
-            ChannelState probe = ch[0];
-            splitBands(probe, l, bandsL);
+            splitBands(analyzeProbe, l, bandsL);
             accumulateAnalyze(l, r, bandsL);
         }
 
@@ -556,14 +631,13 @@ void DistraxEngine::process(float* const* channels, int numChannels, int numSamp
         wetL = softClip(wetL);
         wetR = softClip(wetR);
 
-        const float mix = clamp(p.globalMix, 0.0f, 1.0f);
         float outL = dryL + mix * (wetL - dryL);
         float outR = dryR + mix * (wetR - dryR);
 
         if (listen != ListenTarget::None)
         {
-            outL = softClip(l);
-            outR = softClip(r);
+            outL = softClip(l * outG);
+            outR = softClip(r * outG);
         }
 
         left[i] = sanitize(outL);

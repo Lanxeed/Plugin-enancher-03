@@ -198,6 +198,45 @@ int main()
         peak = std::max(peak, hot.getMagnitude(c, 0, hot.getNumSamples()));
     expect(peak <= 1.05f, "soft clip keeps peaks bounded");
 
+    setChoice(proc, "soundMode", 1);
+    setBool(proc, "enhanceOn", true);
+    setParam(proc, "drive", 0.8f);
+    double dcAcc = 0.0;
+    int dcN = 0;
+    for (int n = 0; n < 24; ++n)
+    {
+        fillSine(buf, 48000.0, 220.0f, 0.35f);
+        proc.processBlock(buf, midi);
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+        {
+            dcAcc += buf.getSample(0, i);
+            ++dcN;
+        }
+    }
+    const float dc = static_cast<float>(std::abs(dcAcc / std::max(dcN, 1)));
+    expect(bufferFinite(buf), "HEAT DC test finite");
+    expect(dc < 0.02f, "HEAT saturation does not leave large DC offset");
+
+    setBool(proc, "deNoiseListen", true);
+    fillSine(buf, 48000.0, 1000.0f, 0.2f);
+    proc.processBlock(buf, midi);
+    expect(bufferFinite(buf), "listen/solo path finite");
+    setBool(proc, "deNoiseListen", false);
+
+    auto& presets = proc.getPresetManager();
+    expect(! presets.saveUserPreset("../evil"), "rejects path-like preset names");
+    expect(presets.saveUserPreset("AuditPreset"), "saves user preset");
+    setParam(proc, "outputGain", -6.0f);
+    expect(presets.loadPreset("AuditPreset"), "loads user preset");
+    expect(std::abs(proc.getAPVTS().getRawParameterValue("outputGain")->load()) < 0.05f, "preset restores output gain");
+    expect(presets.deleteUserPreset("AuditPreset"), "deletes user preset");
+
+    proc.startAnalyze();
+    buf.clear();
+    for (int i = 0; i < blocks; ++i)
+        proc.processBlock(buf, midi);
+    expect(! proc.getEngine().isAnalyzing(), "analyze on silence completes");
+
     if (gFails == 0)
         std::cout << "All DISTRAX 03 DSP tests passed." << std::endl;
     else

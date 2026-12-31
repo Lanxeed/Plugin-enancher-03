@@ -17,7 +17,10 @@ public:
     void process(float* const* channels, int numChannels, int numSamples);
 
     void startAnalyze();
-    bool isAnalyzing() const noexcept { return analyzing.load(std::memory_order_relaxed); }
+    bool isAnalyzing() const noexcept
+    {
+        return analyzing.load(std::memory_order_relaxed) || analyzeRequest.load(std::memory_order_relaxed);
+    }
     float getAnalyzeProgress() const noexcept { return analyzeProgress.load(std::memory_order_relaxed); }
     bool consumeAnalyzeResult(AnalyzeResult& out);
 
@@ -56,6 +59,7 @@ private:
         Biquad exciteHp;
         Biquad monoLp;
         OnePole heatLp;
+        DcBlock dcBlock;
     };
 
     void updateFilters();
@@ -63,7 +67,9 @@ private:
     float processChannel(int chIndex, float x, float dry, float* listenOut) noexcept;
     void applyStereo(float& l, float& r, float dryL, float dryR) noexcept;
     void accumulateAnalyze(float l, float r, const float bands[kBands]) noexcept;
+    void beginAnalyzeOnAudioThread();
     void finishAnalyze();
+    void updateRuntimeCoeffs();
 
     double sr = 48000.0;
     int maxBlock = 512;
@@ -86,8 +92,19 @@ private:
     float atkTrans = 0.35f, relTrans = 0.08f;
     float atkSus = 0.01f, relSus = 0.003f;
     float gainSmooth = 0.05f;
+    float paramSmooth = 0.02f;
+    float corrAtk = 0.01f, corrRel = 0.002f;
+    float corrMix = 0.002f;
+    float widthCoeff = 0.01f;
+    float monoCoeff = 0.0015f;
 
+    Smoother inGainSm, outGainSm, mixSm;
+    Smoother deNoiseAmtSm, deReverbAmtSm, transAmtSm, enhanceAmtSm, widthSm, driveSm;
+    float monoBlend = 0.0f;
+
+    ChannelState analyzeProbe;
     std::atomic<bool> analyzing { false };
+    std::atomic<bool> analyzeRequest { false };
     std::atomic<float> analyzeProgress { 0.0f };
     std::atomic<bool> resultReady { false };
     AnalyzeResult pendingResult {};

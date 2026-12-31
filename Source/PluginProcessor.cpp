@@ -170,6 +170,9 @@ void DistraxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
 
     const int numCh = buffer.getNumChannels();
     const int numSm = buffer.getNumSamples();
+    if (numCh <= 0 || numSm <= 0)
+        return;
+
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear(ch, 0, numSm);
 

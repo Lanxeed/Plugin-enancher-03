@@ -14,6 +14,7 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void showAdvancedPanel(bool shouldBeVisible);
 
 private:
     class MeterComponent : public juce::Component
