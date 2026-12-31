@@ -444,7 +444,7 @@ void DistraxEditor::resized()
         advTonePanel = {};
     }
 
-    meterPanel = area.removeFromRight(188);
+    meterPanel = area.removeFromRight(228);
     meters.setBounds(meterPanel.reduced(8, 18));
     area.removeFromRight(6);
 
@@ -596,77 +596,151 @@ void DistraxEditor::MeterComponent::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
 
-    auto vu = bounds.removeFromTop(bounds.getHeight() * 0.58f).reduced(2.0f);
-    g.setColour(juce::Colour(0xff2a2114));
-    g.fillRoundedRectangle(vu, 4.0f);
-    auto glass = vu.reduced(4.0f);
-    juce::ColourGradient lamp(juce::Colour(0xfff3d7a0), glass.getCentreX(), glass.getY(),
-                              juce::Colour(0xffc8964a), glass.getCentreX(), glass.getBottom(), false);
+    const float glassW = bounds.getWidth();
+    const float glassH = juce::jmin(bounds.getHeight() * 0.62f, glassW / 1.62f);
+    auto bezel = juce::Rectangle<float>(bounds.getX(), bounds.getY(), glassW, glassH + 8.0f);
+    g.setColour(juce::Colour(0xff07080a));
+    g.fillRoundedRectangle(bezel.translated(0.0f, 1.5f), 5.0f);
+    g.setColour(juce::Colour(0xff2a2418));
+    g.fillRoundedRectangle(bezel, 5.0f);
+    g.setColour(juce::Colour(0xff5a4a32));
+    g.drawRoundedRectangle(bezel, 5.0f, 1.2f);
+
+    auto glass = bezel.reduced(5.0f, 4.0f);
+    juce::ColourGradient lamp(juce::Colour(0xfff6e2b4), glass.getCentreX(), glass.getY(),
+                              juce::Colour(0xffd2a45a), glass.getCentreX(), glass.getBottom(), false);
     g.setGradientFill(lamp);
     g.fillRoundedRectangle(glass, 3.0f);
 
-    juce::ColourGradient vignette(juce::Colours::transparentBlack, glass.getCentreX(), glass.getCentreY(),
-                                  juce::Colour(0x66000000), glass.getX(), glass.getY(), true);
-    g.setGradientFill(vignette);
-    g.fillRoundedRectangle(glass, 3.0f);
+    const float pivotX = glass.getCentreX();
+    const float pivotY = glass.getBottom() + glass.getHeight() * 0.38f;
+    const float maxAngle = juce::degreesToRadians(41.0f);
+    float radius = (glass.getWidth() * 0.425f) / std::sin(maxAngle);
+    const float topLimit = glass.getY() + 26.0f;
+    radius = juce::jmin(radius, pivotY - topLimit);
 
-    g.setColour(juce::Colour(0xff3a2a16));
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("VU", glass.toNearestInt().removeFromTop(14), juce::Justification::centred);
-
-    const float marks[] = { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, 0.0f, 1.0f, 3.0f };
-    const char* labels[] = { "-20", "-10", "-7", "-5", "-3", "0", "+1", "+3" };
-    const auto pivot = juce::Point<float>(glass.getCentreX(), glass.getBottom() - 8.0f);
-    const float arcR = juce::jmin(glass.getWidth() * 0.42f, glass.getHeight() * 0.72f);
-
-    auto dbToAngle = [](float db)
+    auto vuNorm = [](float db)
     {
-        const float t = juce::jlimit(0.0f, 1.0f, (db + 20.0f) / 23.0f);
-        return juce::jmap(t, -0.95f, 0.95f);
+        const float marks[] = { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, 0.0f, 3.0f };
+        const float norms[] = { 0.00f, 0.30f, 0.44f, 0.55f, 0.66f, 0.78f, 1.00f };
+        if (db <= marks[0])
+            return 0.0f;
+        if (db >= marks[6])
+            return 1.0f;
+        for (int i = 0; i < 6; ++i)
+        {
+            if (db <= marks[i + 1])
+            {
+                const float t = (db - marks[i]) / (marks[i + 1] - marks[i]);
+                return norms[i] + t * (norms[i + 1] - norms[i]);
+            }
+        }
+        return 1.0f;
     };
 
-    for (int i = 0; i < 8; ++i)
+    auto angleForDb = [&](float db)
     {
-        const float a = dbToAngle(marks[i]);
-        const float inner = arcR * 0.78f;
-        const float outer = arcR * 0.92f;
-        g.setColour(marks[i] >= 0.0f ? juce::Colour(0xff8a1d16) : juce::Colour(0xff3a2a16));
-        g.drawLine(pivot.x + std::sin(a) * inner, pivot.y - std::cos(a) * inner,
-                   pivot.x + std::sin(a) * outer, pivot.y - std::cos(a) * outer, 1.2f);
-        g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
-        const float lx = pivot.x + std::sin(a) * (arcR * 0.62f);
-        const float ly = pivot.y - std::cos(a) * (arcR * 0.62f);
-        g.drawText(labels[i], juce::Rectangle<float>(lx - 12.0f, ly - 6.0f, 24.0f, 12.0f).toNearestInt(),
-                   juce::Justification::centred);
-    }
+        return juce::jmap(vuNorm(db), 0.0f, 1.0f, -maxAngle, maxAngle);
+    };
 
-    juce::Path redArc;
-    redArc.addCentredArc(pivot.x, pivot.y, arcR * 0.86f, arcR * 0.86f, 0.0f, dbToAngle(0.0f), dbToAngle(3.0f), true);
-    g.setColour(juce::Colour(0xff9a2218));
-    g.strokePath(redArc, juce::PathStrokeType(2.0f));
+    auto pointOnArc = [&](float angle, float r)
+    {
+        return juce::Point<float>(pivotX + std::sin(angle) * r, pivotY - std::cos(angle) * r);
+    };
 
-    const float level = juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.5f * 1.55f);
-    const float needleAngle = juce::jmap(level, 0.0f, 1.0f, -0.95f, 0.95f);
     {
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(glass.toNearestInt());
-        g.setColour(juce::Colour(0xff2a1a10));
-        g.drawLine(pivot.x, pivot.y,
-                   pivot.x + std::sin(needleAngle) * (arcR * 0.95f),
-                   pivot.y - std::cos(needleAngle) * (arcR * 0.95f), 1.6f);
+
+        juce::Path blackArc;
+        blackArc.addCentredArc(pivotX, pivotY, radius, radius, 0.0f, angleForDb(-20.0f), angleForDb(0.0f), true);
+        g.setColour(juce::Colour(0xff2a2116));
+        g.strokePath(blackArc, juce::PathStrokeType(1.6f));
+
+        juce::Path redArc;
+        redArc.addCentredArc(pivotX, pivotY, radius, radius, 0.0f, angleForDb(0.0f), angleForDb(3.0f), true);
+        g.setColour(juce::Colour(0xffb01d16));
+        g.strokePath(redArc, juce::PathStrokeType(3.2f));
+
+        const float minorDb[] = { -15.0f, -8.5f, -6.0f, -4.0f, -2.0f, -1.0f, 1.0f, 2.0f };
+        g.setColour(juce::Colour(0xff3a2e1c));
+        for (float db : minorDb)
+        {
+            const float a = angleForDb(db);
+            const auto a0 = pointOnArc(a, radius - 5.0f);
+            const auto a1 = pointOnArc(a, radius + 1.0f);
+            g.drawLine(a0.x, a0.y, a1.x, a1.y, 1.0f);
+        }
+
+        const float majorDb[] = { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, 0.0f, 3.0f };
+        const char* majorTx[] = { "-20", "-10", "-7", "-5", "-3", "0", "+3" };
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        for (int i = 0; i < 7; ++i)
+        {
+            const float a = angleForDb(majorDb[i]);
+            const auto t0 = pointOnArc(a, radius - 8.0f);
+            const auto t1 = pointOnArc(a, radius + 3.0f);
+            g.setColour(majorDb[i] >= 0.0f ? juce::Colour(0xff9a1c14) : juce::Colour(0xff241c12));
+            g.drawLine(t0.x, t0.y, t1.x, t1.y, 1.5f);
+
+            auto lp = pointOnArc(a, radius + 13.0f);
+            if (i == 0)
+                lp.x += 8.0f;
+            else if (i == 6)
+                lp.x -= 6.0f;
+            auto labelBox = juce::Rectangle<float>(lp.x - 12.0f, lp.y - 7.0f, 24.0f, 13.0f);
+            labelBox = labelBox.constrainedWithin(glass.reduced(3.0f, 2.0f));
+            g.setColour(majorDb[i] >= 0.0f ? juce::Colour(0xff9a1c14) : juce::Colour(0xff2a2116));
+            g.drawText(majorTx[i], labelBox.toNearestInt(), juce::Justification::centred);
+        }
+
+        g.setColour(juce::Colour(0xff3a2a16));
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText("VU",
+                   juce::Rectangle<float>(glass.getCentreX() - 18.0f, glass.getBottom() - 22.0f, 36.0f, 16.0f).toNearestInt(),
+                   juce::Justification::centred);
+
+        const float amp = juce::jmax(1.0e-6f, (vuL + vuR) * 0.5f);
+        const float vuDb = juce::jlimit(-20.0f, 3.0f, 20.0f * std::log10(amp) + 18.0f);
+        const float needleAngle = angleForDb(vuDb);
+        const auto tip = pointOnArc(needleAngle, radius - 2.0f);
+        const auto shadowTip = tip.translated(1.1f, 1.2f);
+
+        juce::Path shadow;
+        shadow.startNewSubPath(pivotX + 1.1f, pivotY + 1.2f);
+        shadow.lineTo(shadowTip.x, shadowTip.y);
+        g.setColour(juce::Colour(0x55000000));
+        g.strokePath(shadow, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        juce::Path needle;
+        const float px = std::cos(needleAngle);
+        const float py = std::sin(needleAngle);
+        needle.startNewSubPath(pivotX - px * 1.5f, pivotY - py * 1.5f);
+        needle.lineTo(tip.x - px * 0.4f, tip.y - py * 0.4f);
+        needle.lineTo(tip.x + px * 0.4f, tip.y + py * 0.4f);
+        needle.lineTo(pivotX + px * 1.5f, pivotY + py * 1.5f);
+        needle.closeSubPath();
+        g.setColour(vuDb >= 0.0f ? juce::Colour(0xff7a1612) : juce::Colour(0xff1a120c));
+        g.fillPath(needle);
     }
 
-    g.setColour(juce::Colour(0xff6a6f76));
-    g.fillEllipse(pivot.x - 5.0f, pivot.y - 5.0f, 10.0f, 10.0f);
-    g.setColour(juce::Colour(0xffd8dde4));
-    g.fillEllipse(pivot.x - 2.5f, pivot.y - 2.5f, 5.0f, 5.0f);
+    juce::ColourGradient glassShine(juce::Colour(0x55ffffff), glass.getX(), glass.getY(),
+                                    juce::Colours::transparentWhite, glass.getX(), glass.getY() + glass.getHeight() * 0.38f, false);
+    g.setGradientFill(glassShine);
+    g.fillRoundedRectangle(glass.withHeight(glass.getHeight() * 0.34f), 3.0f);
 
-    bounds.removeFromTop(6.0f);
+    g.setColour(juce::Colour(0xff1a140c));
+    g.fillEllipse(glass.getCentreX() - 5.0f, glass.getBottom() - 7.0f, 10.0f, 10.0f);
+    g.setColour(juce::Colour(0xffc5c0b4));
+    g.fillEllipse(glass.getCentreX() - 2.4f, glass.getBottom() - 4.4f, 4.8f, 4.8f);
+
+    bounds.removeFromTop(bezel.getHeight() + 8.0f);
+
     auto drawBar = [&g](juce::Rectangle<float> row, const juce::String& name, float amount)
     {
         g.setColour(DistraxLookAndFeel::silkDim());
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        auto label = row.removeFromLeft(28.0f);
+        auto label = row.removeFromLeft(26.0f);
         g.drawText(name, label.toNearestInt(), juce::Justification::centredLeft);
 
         const int segs = 16;
@@ -674,30 +748,36 @@ void DistraxEditor::MeterComponent::paint(juce::Graphics& g)
         const int lit = juce::roundToInt(juce::jlimit(0.0f, 1.0f, amount) * static_cast<float>(segs));
         for (int i = 0; i < segs; ++i)
         {
-            auto seg = juce::Rectangle<float>(row.getX() + static_cast<float>(i) * w + 1.0f, row.getY() + 2.0f, w - 2.0f, row.getHeight() - 4.0f);
+            auto seg = juce::Rectangle<float>(row.getX() + static_cast<float>(i) * w + 1.0f,
+                                              row.getY() + 2.0f, w - 2.0f, row.getHeight() - 4.0f);
             juce::Colour on = DistraxLookAndFeel::ledGreen();
-            if (i >= 12)
+            if (i >= 13)
                 on = DistraxLookAndFeel::ledRed();
-            else if (i >= 9)
+            else if (i >= 10)
                 on = DistraxLookAndFeel::heat();
-            else if (i >= 6)
+            else if (i >= 7)
                 on = DistraxLookAndFeel::amber();
             g.setColour(i < lit ? on : DistraxLookAndFeel::ledOff());
             g.fillRoundedRectangle(seg, 1.2f);
-            if (i < lit)
-            {
-                g.setColour(on.withAlpha(0.25f));
-                g.fillRoundedRectangle(seg.expanded(0.6f), 1.2f);
-            }
         }
+        return row;
     };
 
-    drawBar(bounds.removeFromTop(18.0f), "GR", gr);
-    drawBar(bounds.removeFromTop(18.0f), "ACT", juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.9f));
+    const auto grRow = drawBar(bounds.removeFromTop(16.0f), "GR", gr);
+    drawBar(bounds.removeFromTop(16.0f), "ACT", juce::jlimit(0.0f, 1.0f, (vuL + vuR) * 0.9f));
 
+    auto scale = bounds.removeFromTop(12.0f);
+    scale.removeFromLeft(26.0f);
     g.setColour(DistraxLookAndFeel::silkDim());
     g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
-    g.drawText("-20    -10    -6    -3    0    +3", bounds.removeFromTop(12.0f).toNearestInt(), juce::Justification::centredRight);
+    const char* ledMarks[] = { "-20", "-10", "-6", "-3", "0", "+3" };
+    const float ledPos[] = { 0.02f, 0.30f, 0.50f, 0.66f, 0.82f, 0.98f };
+    for (int i = 0; i < 6; ++i)
+    {
+        const float x = scale.getX() + ledPos[i] * scale.getWidth();
+        auto box = juce::Rectangle<float>(x - 11.0f, scale.getY(), 22.0f, 12.0f).constrainedWithin(scale);
+        g.drawText(ledMarks[i], box.toNearestInt(), juce::Justification::centred);
+    }
 
     if (analyzing)
     {
@@ -708,5 +788,5 @@ void DistraxEditor::MeterComponent::paint(juce::Graphics& g)
         g.fillRect(bar.withWidth(bar.getWidth() * progress));
     }
 
-    juce::ignoreUnused(corr);
+    juce::ignoreUnused(corr, grRow);
 }
